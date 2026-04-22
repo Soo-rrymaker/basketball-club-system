@@ -272,6 +272,18 @@
                     </el-card>
                   </el-col>
                 </el-row>
+
+                <div class="action-summary" v-if="getActionSummaryItems().length">
+                  <h4>动作识别摘要</h4>
+                  <el-row :gutter="16">
+                    <el-col :span="6" v-for="item in getActionSummaryItems()" :key="item.key">
+                      <el-card shadow="hover" class="action-card">
+                        <div class="action-name">{{ item.label }}</div>
+                        <div class="action-value">{{ item.value }}</div>
+                      </el-card>
+                    </el-col>
+                  </el-row>
+                </div>
               </div>
             </el-tab-pane>
           </el-tabs>
@@ -705,6 +717,25 @@ export default {
       if (source === 'fallback') return 'warning'
       return 'info'
     },
+
+    getActionSummaryItems() {
+      const summary = this.currentAnalysis?.detection_results?.actions_recognized || {}
+      const actionMap = [
+        { key: 'passing', label: '传球识别' },
+        { key: 'shooting', label: '投篮识别' },
+        { key: 'dribbling', label: '运球识别' },
+        { key: 'rebound', label: '篮板识别' },
+        { key: 'steal', label: '抢断识别' },
+        { key: 'block', label: '盖帽识别' }
+      ]
+
+      return actionMap
+        .map(item => ({
+          ...item,
+          value: summary[item.key] || 0
+        }))
+        .filter(item => item.value > 0)
+    },
     
     formatFileSize(bytes) {
       if (bytes === 0) return '0 B'
@@ -872,6 +903,26 @@ export default {
   margin: 0 0 20px 0;
   font-size: 18px;
   color: #303133;
+}
+
+.action-summary {
+  margin-top: 28px;
+}
+
+.action-card {
+  text-align: center;
+}
+
+.action-name {
+  font-size: 14px;
+  color: #606266;
+  margin-bottom: 8px;
+}
+
+.action-value {
+  font-size: 22px;
+  font-weight: 600;
+  color: #67c23a;
 }
 
 .metric-name {
