@@ -301,6 +301,34 @@
                     </el-col>
                   </el-row>
                 </div>
+
+                <div v-if="hasTeamComparison()" class="analysis-summary-section">
+                  <el-card>
+                    <template #header>
+                      <div>球队对比</div>
+                    </template>
+                    <div class="team-comparison-overview">
+                      <div class="comparison-badge">
+                        {{ getTeamComparisonHeadline() }}
+                      </div>
+                    </div>
+                    <el-row :gutter="16" class="team-comparison-metrics">
+                      <el-col :span="8" v-for="item in getTeamComparisonItems()" :key="item.key">
+                        <div class="comparison-item">
+                          <div class="comparison-label">{{ item.label }}</div>
+                          <div class="comparison-value">{{ item.value }}</div>
+                        </div>
+                      </el-col>
+                    </el-row>
+                    <ul class="analysis-summary-list team-comparison-summary">
+                      <li
+                        v-for="(item, index) in getTeamComparisonSummary()"
+                        :key="`team-comparison-${index}`">
+                        {{ item }}
+                      </li>
+                    </ul>
+                  </el-card>
+                </div>
               </div>
             </el-tab-pane>
             
@@ -792,6 +820,52 @@ export default {
     getAnalysisRecommendations() {
       return this.currentAnalysis?.detection_results?.analysis_summary?.recommendations || []
     },
+
+    hasTeamComparison() {
+      return this.getTeamComparisonSummary().length > 0
+    },
+
+    getTeamComparison() {
+      return this.currentAnalysis?.detection_results?.team_comparison || {}
+    },
+
+    getTeamComparisonHeadline() {
+      const comparison = this.getTeamComparison()
+      if (comparison.leading_team === 'team_a') {
+        return `A队当前片段领先 ${comparison.score_gap || 0} 分`
+      }
+      if (comparison.leading_team === 'team_b') {
+        return `B队当前片段领先 ${comparison.score_gap || 0} 分`
+      }
+      return '双方当前片段整体势均力敌'
+    },
+
+    getTeamComparisonSummary() {
+      return this.getTeamComparison().summary || []
+    },
+
+    getTeamComparisonItems() {
+      const leaders = this.getTeamComparison().leaders || {}
+      const metrics = [
+        { key: 'points', label: '得分优势' },
+        { key: 'field_goal_percentage', label: '命中率优势' },
+        { key: 'assists', label: '助攻优势' },
+        { key: 'rebounds', label: '篮板优势' },
+        { key: 'turnovers', label: '控球稳定性' },
+        { key: 'three_point_percentage', label: '三分效率' }
+      ]
+
+      return metrics.map(item => ({
+        ...item,
+        value: this.getTeamLeaderLabel(leaders[item.key]?.leader)
+      }))
+    },
+
+    getTeamLeaderLabel(teamKey) {
+      if (teamKey === 'team_a') return 'A队'
+      if (teamKey === 'team_b') return 'B队'
+      return '持平'
+    },
     
     formatFileSize(bytes) {
       if (bytes === 0) return '0 B'
@@ -928,6 +1002,43 @@ export default {
   margin-top: 20px;
 }
 
+.team-comparison-overview {
+  margin-bottom: 16px;
+}
+
+.comparison-badge {
+  display: inline-block;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: #ecf5ff;
+  color: #409eff;
+  font-weight: 600;
+}
+
+.team-comparison-metrics {
+  margin-bottom: 8px;
+}
+
+.comparison-item {
+  padding: 12px;
+  border-radius: 8px;
+  background: #f7f9fc;
+  text-align: center;
+  margin-bottom: 12px;
+}
+
+.comparison-label {
+  font-size: 13px;
+  color: #606266;
+  margin-bottom: 6px;
+}
+
+.comparison-value {
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
+}
+
 .analysis-summary-list {
   margin: 0;
   padding-left: 18px;
@@ -937,6 +1048,10 @@ export default {
 
 .analysis-summary-list li + li {
   margin-top: 8px;
+}
+
+.team-comparison-summary {
+  margin-top: 10px;
 }
 
 .summary-item {
