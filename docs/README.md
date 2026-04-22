@@ -64,6 +64,7 @@
 
 - [Git 开发规范](D:/projects/basketball-club-system/docs/development/git-workflow.md)
 - [视频分析模块开发与演示说明](D:/projects/basketball-club-system/docs/development/video-analysis-guide.md)
+- [项目阶段性迭代记录](D:/projects/basketball-club-system/docs/development/iteration-log.md)
 
 ## 文档维护建议
 
