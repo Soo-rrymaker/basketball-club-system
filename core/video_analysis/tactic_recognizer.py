@@ -394,4 +394,73 @@ class TacticRecognizer:
             # 检查其他球员是否远离运球者
             isolation_frames = []
             
-           
+            for frame in range(dribble.start_frame, dribble.end_frame + 1, 5):
+                dribbler_track = next((t for t in player_tracks if t.track_id == dribbler_id), None)
+                if not dribbler_track:
+                    continue
+
+                dribbler_pos = dribbler_track.get_position_at_frame(frame)
+                if not dribbler_pos:
+                    continue
+
+                far_teammates = 0
+                checked_players = 0
+                for track in player_tracks:
+                    if track.track_id == dribbler_id:
+                        continue
+                    player_pos = track.get_position_at_frame(frame)
+                    if not player_pos:
+                        continue
+
+                    checked_players += 1
+                    distance = np.sqrt(
+                        (dribbler_pos[0] - player_pos[0]) ** 2 +
+                        (dribbler_pos[1] - player_pos[1]) ** 2
+                    )
+                    if distance > 180:
+                        far_teammates += 1
+
+                if checked_players >= 2 and far_teammates >= max(2, checked_players // 2):
+                    isolation_frames.append(frame)
+
+            if len(isolation_frames) >= 3:
+                tactic = BasketballTactic(
+                    tactic_type='isolation',
+                    start_frame=isolation_frames[0],
+                    end_frame=isolation_frames[-1],
+                    confidence=min(1.0, len(isolation_frames) / 6),
+                    participants=[dribbler_id],
+                    description=f"单打: 球员{dribbler_id}持球创造空间",
+                    key_positions=None,
+                )
+                self.tactics.append(tactic)
+                logger.info(
+                    f"检测到单打战术: 球员{dribbler_id}, 帧 {isolation_frames[0]}-{isolation_frames[-1]}"
+                )
+
+    def _create_court_regions(self) -> Dict[str, Tuple[float, float, float, float]]:
+        """创建简化球场分区，供区域覆盖判断使用。"""
+        width = float(self.court_width)
+        height = float(self.court_height)
+        third_width = width / 3
+        half_height = height / 2
+        return {
+            'left_backcourt': (0, 0, third_width, half_height),
+            'middle_backcourt': (third_width, 0, third_width * 2, half_height),
+            'right_backcourt': (third_width * 2, 0, width, half_height),
+            'left_frontcourt': (0, half_height, third_width, height),
+            'middle_frontcourt': (third_width, half_height, third_width * 2, height),
+            'right_frontcourt': (third_width * 2, half_height, width, height),
+        }
+
+    def clear_tactics(self):
+        """清空已识别战术。"""
+        self.tactics.clear()
+
+    def get_tactics_in_range(self, start_frame: int, end_frame: int) -> List[BasketballTactic]:
+        """获取指定帧范围内的战术。"""
+        return [
+            tactic
+            for tactic in self.tactics
+            if tactic.end_frame >= start_frame and tactic.start_frame <= end_frame
+        ]

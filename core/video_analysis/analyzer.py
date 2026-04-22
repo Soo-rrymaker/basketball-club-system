@@ -91,6 +91,7 @@ class BasketballAnalyzer:
         self.is_analyzed = False
         self.analysis_progress = 0.0
         self.runtime_issues = []
+        self.sampled_frame_count = 0
         
     def _update_config(self, config: Dict):
         """更新配置"""
@@ -187,35 +188,42 @@ class BasketballAnalyzer:
             
             # 分析视频
             analysis_config = self.config['analysis']
+            video_processor_config = self.config['video_processor']
             batch_size = analysis_config['batch_size']
+            frame_interval = max(1, int(video_processor_config.get('frame_interval', 1)))
             fps = self.video_info['fps']
             
             total_frames = self.video_info['frame_count']
-            processed_frames = 0
+            next_frame_index = 0
+            self.sampled_frame_count = 0
             
-            logger.info(f"开始处理视频，总帧数: {total_frames}")
+            logger.info(f"开始处理视频，总帧数: {total_frames}, 采样间隔: {frame_interval}")
             
             # 批量处理视频帧
-            while True:
+            while next_frame_index < total_frames:
                 # 读取一批帧
                 frames = []
                 frame_indices = []
                 
                 for _ in range(batch_size):
-                    frame = self.video_processor.get_frame()
+                    if next_frame_index >= total_frames:
+                        break
+
+                    frame = self.video_processor.get_frame(next_frame_index)
                     if frame is None:
                         break
                     
                     frames.append(frame)
-                    frame_indices.append(processed_frames)
-                    processed_frames += 1
+                    frame_indices.append(next_frame_index)
+                    next_frame_index += frame_interval
+                    self.sampled_frame_count += 1
                 
                 if not frames:
                     break
                 
                 # 批量检测
                 batch_detections = self.detector.detect_batch(
-                    frames, start_frame=frame_indices[0], fps=fps
+                    frames, start_frame=frame_indices[0], fps=fps, frame_indices=frame_indices
                 )
                 
                 # 更新跟踪器
@@ -230,11 +238,12 @@ class BasketballAnalyzer:
                     self.all_detections[frame_idx] = filtered_detections
                 
                 # 更新进度
-                self.analysis_progress = processed_frames / total_frames
+                last_processed_frame = frame_indices[-1] if frame_indices else 0
+                self.analysis_progress = min((last_processed_frame + 1) / total_frames, 1.0)
                 
                 # 每处理100帧打印一次进度
-                if processed_frames % 100 == 0:
-                    logger.info(f"处理进度: {processed_frames}/{total_frames} "
+                if self.sampled_frame_count % 100 == 0:
+                    logger.info(f"处理进度: {last_processed_frame + 1}/{total_frames} "
                                f"({self.analysis_progress*100:.1f}%)")
             
             # 关闭视频
@@ -411,6 +420,7 @@ class BasketballAnalyzer:
         self.is_analyzed = False
         self.analysis_progress = 0.0
         self.runtime_issues.clear()
+        self.sampled_frame_count = 0
         
         if self.tracker:
             self.tracker.reset()
@@ -579,8 +589,13 @@ class BasketballAnalyzer:
             },
             'detection': {
                 'frames_with_detections': len(self.all_detections),
+                'sampled_frame_count': self.sampled_frame_count,
                 'player_detections': detection_stats.get('player_detections', 0),
                 'ball_detections': detection_stats.get('ball_detections', 0),
+            },
+            'sampling': {
+                'frame_interval': self.config.get('video_processor', {}).get('frame_interval', 1),
+                'sampled_frame_count': self.sampled_frame_count,
             },
             'tracking': {
                 'total_tracks': tracking_stats.get('total_tracks', 0),

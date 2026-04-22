@@ -166,7 +166,8 @@ class YOLODetector:
             return []
     
     def detect_batch(self, frames: List[np.ndarray], 
-                     start_frame: int = 0, fps: float = 30.0) -> Dict[int, List[Detection]]:
+                     start_frame: int = 0, fps: float = 30.0,
+                     frame_indices: Optional[List[int]] = None) -> Dict[int, List[Detection]]:
         """
         批量检测多帧
         
@@ -185,7 +186,11 @@ class YOLODetector:
         all_detections = {}
         
         for i, frame in enumerate(frames):
-            frame_index = start_frame + i
+            frame_index = (
+                frame_indices[i]
+                if isinstance(frame_indices, list) and i < len(frame_indices)
+                else start_frame + i
+            )
             timestamp = frame_index / fps if fps > 0 else 0.0
             
             detections = self.detect(frame, frame_index, timestamp)

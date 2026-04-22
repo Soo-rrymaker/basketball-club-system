@@ -12,6 +12,7 @@ from .video_analysis.analyzer import BasketballAnalyzer
 from .video_analysis.behavior_recognizer import BasketballAction
 from .video_analysis.detector import Detection
 from .video_analysis.result_formatter import build_default_result, format_analysis_result
+from .video_analysis.tactic_recognizer import BasketballTactic, TacticRecognizer
 from .video_analysis.tracker import ByteTrackTracker, Track
 
 
@@ -490,7 +491,7 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
                     "frame_count": 1,
                     "resolution": "1280x720",
                 },
-                "get_frame": lambda self: frame if not hasattr(self, "_used") and not setattr(self, "_used", True) else None,
+                "get_frame": lambda self, frame_index=None: frame if not hasattr(self, "_used") and not setattr(self, "_used", True) else None,
             },
         )()
         analyzer.detector = type(
@@ -498,7 +499,9 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
             (),
             {
                 "load_model": lambda self: True,
-                "detect_batch": lambda self, frames, start_frame=0, fps=30.0: {0: [player_detection]},
+                "detect_batch": lambda self, frames, start_frame=0, fps=30.0, frame_indices=None: {
+                    (frame_indices[0] if frame_indices else 0): [player_detection]
+                },
                 "filter_detections": lambda self, detections: detections,
                 "get_detection_statistics": lambda self, all_detections: {
                     "total_frames": len(all_detections),
@@ -556,6 +559,129 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
         self.assertTrue(runtime_metadata["degradation"]["behavior_recognition_failed"])
         self.assertTrue(runtime_metadata["degradation"]["tactic_recognition_failed"])
         self.assertEqual(len(runtime_metadata["issues"]), 2)
+
+    def test_analyze_video_supports_frame_interval_sampling(self):
+        analyzer = BasketballAnalyzer(
+            config={
+                "video_processor": {"frame_interval": 2},
+                "analysis": {"batch_size": 2, "save_results": False, "visualize": False},
+            }
+        )
+        frame = object()
+        captured_indices = []
+
+        player_detection = Detection((100, 100, 150, 220), 0.9, 0, "person", frame_index=0)
+        player_track = Track(
+            track_id=6,
+            class_id=0,
+            class_name="person",
+            detections=[player_detection],
+            start_frame=0,
+            end_frame=4,
+        )
+
+        analyzer.video_processor = type(
+            "VideoProcessorStub",
+            (),
+            {
+                "video_path": "",
+                "open": lambda self: True,
+                "close": lambda self: None,
+                "get_video_info": lambda self: {
+                    "width": 1280,
+                    "height": 720,
+                    "fps": 30.0,
+                    "duration": 0.2,
+                    "frame_count": 5,
+                    "resolution": "1280x720",
+                },
+                "get_frame": lambda self, frame_index=None: frame if frame_index in {0, 2, 4} else None,
+            },
+        )()
+        analyzer.detector = type(
+            "DetectorStub",
+            (),
+            {
+                "load_model": lambda self: True,
+                "detect_batch": lambda self, frames, start_frame=0, fps=30.0, frame_indices=None: (
+                    captured_indices.extend(frame_indices or [])
+                    or {idx: [player_detection] for idx in (frame_indices or [])}
+                ),
+                "filter_detections": lambda self, detections: detections,
+                "get_detection_statistics": lambda self, all_detections: {
+                    "total_frames": len(all_detections),
+                    "player_detections": len(all_detections),
+                    "ball_detections": 0,
+                },
+            },
+        )()
+        analyzer.tracker = type(
+            "TrackerStub",
+            (),
+            {
+                "update": lambda self, detections: [player_track],
+                "get_active_tracks": lambda self: [player_track],
+                "get_player_tracks": lambda self: [player_track],
+                "get_ball_tracks": lambda self: [],
+                "get_track_statistics": lambda self: {
+                    "total_tracks": 1,
+                    "active_tracks": 1,
+                    "player_tracks": 1,
+                    "ball_tracks": 0,
+                    "frame_count": 3,
+                },
+                "reset": lambda self: None,
+            },
+        )()
+        analyzer.behavior_recognizer = type(
+            "BehaviorStub",
+            (),
+            {
+                "analyze_tracks": lambda self, tracker, fps: [],
+                "get_action_statistics": lambda self: {"total_actions": 0, "action_counts": {}},
+                "clear_actions": lambda self: None,
+            },
+        )()
+        analyzer.tactic_recognizer = type(
+            "TacticStub",
+            (),
+            {
+                "analyze_tracks_and_actions": lambda self, tracker, actions, fps: [],
+                "clear_tactics": lambda self: None,
+            },
+        )()
+        analyzer.visualizer = object()
+
+        success = analyzer.analyze_video("fake.mp4")
+
+        self.assertTrue(success)
+        self.assertEqual(captured_indices, [0, 2, 4])
+        runtime_metadata = analyzer.get_runtime_metadata()
+        self.assertEqual(runtime_metadata["sampling"]["frame_interval"], 2)
+        self.assertEqual(runtime_metadata["sampling"]["sampled_frame_count"], 3)
+
+
+class TacticRecognizerTests(SimpleTestCase):
+    def test_tactic_recognizer_initializes_required_helpers(self):
+        recognizer = TacticRecognizer(court_width=600, court_height=400)
+
+        self.assertTrue(recognizer.court_regions)
+        self.assertIn("left_backcourt", recognizer.court_regions)
+        self.assertEqual(recognizer.get_tactics_in_range(0, 10), [])
+
+        recognizer.tactics.append(
+            BasketballTactic(
+                tactic_type="fast_break",
+                start_frame=5,
+                end_frame=15,
+                confidence=0.8,
+                participants=[1, 2],
+            )
+        )
+        self.assertEqual(len(recognizer.get_tactics_in_range(0, 10)), 1)
+
+        recognizer.clear_tactics()
+        self.assertEqual(recognizer.tactics, [])
 
 
 @override_settings(MEDIA_ROOT=tempfile.gettempdir())
