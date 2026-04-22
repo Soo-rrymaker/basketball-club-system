@@ -356,6 +356,27 @@
                     </el-col>
                   </el-row>
                 </div>
+
+                <div class="player-highlights" v-if="getPlayerHighlightItems().length">
+                  <h4>球员亮点</h4>
+                  <el-row :gutter="16">
+                    <el-col :span="6" v-for="item in getPlayerHighlightItems()" :key="item.key">
+                      <el-card shadow="hover" class="highlight-card">
+                        <div class="highlight-label">{{ item.label }}</div>
+                        <div class="highlight-player">{{ item.playerName }}</div>
+                        <div class="highlight-value">{{ item.valueText }}</div>
+                      </el-card>
+                    </el-col>
+                  </el-row>
+
+                  <ul class="analysis-summary-list highlight-summary-list" v-if="getPlayerHighlightSummary().length">
+                    <li
+                      v-for="(item, index) in getPlayerHighlightSummary()"
+                      :key="`highlight-summary-${index}`">
+                      {{ item }}
+                    </li>
+                  </ul>
+                </div>
               </div>
             </el-tab-pane>
           </el-tabs>
@@ -809,6 +830,56 @@ export default {
         .filter(item => item.value > 0)
     },
 
+    getPlayerHighlights() {
+      return this.currentAnalysis?.detection_results?.player_highlights || {}
+    },
+
+    getPlayerHighlightItems() {
+      const highlights = this.getPlayerHighlights()
+      const items = [
+        { key: 'top_scorer', label: '主要得分点' },
+        { key: 'top_playmaker', label: '组织核心' },
+        { key: 'top_rebounder', label: '篮板支点' },
+        { key: 'top_defender', label: '防守亮点' }
+      ]
+
+      return items
+        .map(item => {
+          const entry = highlights[item.key] || {}
+          const metric = entry.metric || ''
+          const value = entry.value ?? 0
+          const secondaryMetric = entry.secondary_metric || ''
+          const secondaryValue = entry.secondary_value ?? 0
+
+          return {
+            ...item,
+            playerName: entry.player_name || '--',
+            valueText: this.formatHighlightValue(metric, value, secondaryMetric, secondaryValue)
+          }
+        })
+        .filter(item => item.playerName !== '--')
+    },
+
+    getPlayerHighlightSummary() {
+      return this.getPlayerHighlights().summary || []
+    },
+
+    formatHighlightValue(metric, value, secondaryMetric, secondaryValue) {
+      const metricLabelMap = {
+        points: '分',
+        assists: '次助攻',
+        rebounds: '个篮板',
+        steals: '次抢断'
+      }
+
+      if (metric === 'steals' && secondaryMetric === 'blocks') {
+        return `${value}次抢断 / ${secondaryValue}次盖帽`
+      }
+
+      const suffix = metricLabelMap[metric] || ''
+      return suffix ? `${value}${suffix}` : `${value}`
+    },
+
     hasAnalysisSummary() {
       return this.getAnalysisInsights().length > 0 || this.getAnalysisRecommendations().length > 0
     },
@@ -1097,6 +1168,36 @@ export default {
 
 .action-card {
   text-align: center;
+}
+
+.player-highlights {
+  margin-top: 28px;
+}
+
+.highlight-card {
+  text-align: center;
+}
+
+.highlight-label {
+  font-size: 14px;
+  color: #606266;
+  margin-bottom: 8px;
+}
+
+.highlight-player {
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 6px;
+}
+
+.highlight-value {
+  font-size: 13px;
+  color: #67c23a;
+}
+
+.highlight-summary-list {
+  margin-top: 14px;
 }
 
 .action-name {
