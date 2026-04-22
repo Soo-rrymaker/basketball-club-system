@@ -39,6 +39,7 @@
 - [部署说明](D:/projects/basketball-club-system/docs/architecture/deployment.md)
 - [视频分析设计文档](D:/projects/basketball-club-system/docs/design/video_analysis/design.md)
 - [视频分析实现报告](D:/projects/basketball-club-system/docs/design/video_analysis/implementation_report.md)
+- [视频分析结果字段协议](D:/projects/basketball-club-system/docs/design/video_analysis/result_schema.md)
 - [业务需求文档](D:/projects/basketball-club-system/docs/requirements/business_requirements.md)
 - [功能需求文档](D:/projects/basketball-club-system/docs/requirements/functional_requirements.md)
 - [非功能需求文档](D:/projects/basketball-club-system/docs/requirements/non_functional_requirements.md)
