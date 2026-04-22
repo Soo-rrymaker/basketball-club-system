@@ -129,6 +129,48 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertEqual(result["player_stats"][0]["team"], "team_b")
         self.assertEqual(result["player_stats"][0]["points"], 9)
 
+    def test_format_analysis_result_can_fallback_to_statistics_summaries(self):
+        analysis_results = {
+            "statistics": {
+                "player_summaries": [
+                    {
+                        "track_id": 30,
+                        "player_name": "Player 30",
+                        "team": "team_a",
+                        "points": 11,
+                        "rebounds": 7,
+                        "assists": 5,
+                        "field_goal_made": 4,
+                        "field_goal_attempted": 9,
+                        "three_point_made": 1,
+                        "three_point_attempted": 3,
+                        "free_throw_made": 2,
+                        "free_throw_attempted": 2,
+                        "latest_confidence": 0.92,
+                    }
+                ],
+                "tracking_stats": {
+                    "average_latest_confidence": 0.92,
+                    "active_tracks": 1,
+                    "player_tracks": 1,
+                },
+                "action_stats": {
+                    "total_actions": 2,
+                    "action_counts": {"pass": 1, "shoot": 1},
+                    "average_confidence": 0.83,
+                },
+            }
+        }
+
+        result = format_analysis_result(analysis_results)
+
+        self.assertEqual(result["player_count"], 1)
+        self.assertEqual(result["action_count"], 2)
+        self.assertEqual(result["player_stats"][0]["player_name"], "Player 30")
+        self.assertEqual(result["actions_recognized"]["passing"], 1)
+        self.assertEqual(result["actions_recognized"]["shooting"], 1)
+        self.assertGreater(result["accuracy"], 0.8)
+
 
 class BasketballAnalyzerResultTests(SimpleTestCase):
     def test_get_analysis_results_enriches_player_tracks_and_separates_ball_tracks(self):
@@ -215,6 +257,89 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
         self.assertEqual(results["tracks"][0]["assists"], 1)
         self.assertEqual(results["tracks"][0]["action_counts"]["shoot"], 1)
         self.assertEqual(results["ball_tracks"][0]["class_name"], "sports ball")
+
+    def test_calculate_statistics_adds_quality_and_player_summary_metrics(self):
+        analyzer = BasketballAnalyzer()
+        analyzer.video_info = {
+            "width": 1280,
+            "height": 720,
+            "fps": 30.0,
+            "duration": 10.0,
+            "frame_count": 300,
+            "resolution": "1280x720",
+        }
+
+        player_track = Track(
+            track_id=4,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((100, 100, 150, 220), 0.91, 0, "person", frame_index=1),
+                Detection((118, 100, 168, 220), 0.89, 0, "person", frame_index=4),
+            ],
+            start_frame=1,
+            end_frame=4,
+        )
+        ball_track = Track(
+            track_id=7,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((300, 120, 320, 140), 0.8, 32, "sports ball", frame_index=2),
+            ],
+            start_frame=2,
+            end_frame=2,
+        )
+
+        tracker = ByteTrackTracker()
+        tracker.tracks = {
+            player_track.track_id: player_track,
+            ball_track.track_id: ball_track,
+        }
+        tracker.frame_count = 4
+
+        analyzer.tracker = tracker
+        analyzer.detector = type(
+            "DetectorStub",
+            (),
+            {"get_detection_statistics": staticmethod(lambda detections: {"frames": len(detections)})},
+        )()
+        analyzer.behavior_recognizer = type(
+            "BehaviorStub",
+            (),
+            {
+                "get_action_statistics": staticmethod(
+                    lambda: {
+                        "total_actions": 1,
+                        "action_counts": {"shoot": 1},
+                        "shoot_count": 1,
+                    }
+                )
+            },
+        )()
+        analyzer.all_detections = {1: [player_track.detections[0]], 2: [ball_track.detections[0]]}
+        analyzer.all_tracks = [player_track, ball_track]
+        analyzer.all_actions = [
+            BasketballAction(
+                action_type="shoot",
+                start_frame=2,
+                end_frame=4,
+                confidence=0.82,
+                participants=[4],
+                shooter_id=4,
+                position=(950, 500),
+            )
+        ]
+        analyzer.all_tactics = []
+
+        analyzer._calculate_statistics(fps=30.0)
+
+        self.assertIn("player_summaries", analyzer.statistics)
+        self.assertEqual(len(analyzer.statistics["player_summaries"]), 1)
+        self.assertEqual(analyzer.statistics["player_summaries"][0]["track_id"], 4)
+        self.assertGreater(analyzer.statistics["tracking_stats"]["average_track_length"], 0)
+        self.assertGreater(analyzer.statistics["tracking_stats"]["average_latest_confidence"], 0)
+        self.assertAlmostEqual(analyzer.statistics["action_stats"]["average_confidence"], 0.82)
 
 
 @override_settings(MEDIA_ROOT=tempfile.gettempdir())

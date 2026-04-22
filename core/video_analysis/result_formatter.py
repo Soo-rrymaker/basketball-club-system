@@ -52,12 +52,13 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
 
     video_info = analysis_results.get("video_info") or {}
     statistics = analysis_results.get("statistics") or {}
-    tracks = analysis_results.get("tracks") or []
+    action_stats = statistics.get("action_stats") or {}
+    tracks = analysis_results.get("tracks") or statistics.get("player_summaries") or []
     actions = analysis_results.get("actions") or []
 
     player_stats = format_player_stats(tracks)
     team_stats = format_team_stats(player_stats)
-    actions_recognized = format_action_summary(actions)
+    actions_recognized = format_action_summary(actions or action_stats.get("action_counts") or {})
     analysis_summary = format_analysis_summary(
         player_count=len(player_stats),
         action_count=sum(actions_recognized.values()),
@@ -73,7 +74,7 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
         statistics.get("total_tracks_identified") or analysis_results.get("players_detected")
     )
     result["action_count"] = sum(actions_recognized.values()) or _safe_int(
-        statistics.get("total_actions_recognized")
+        action_stats.get("total_actions") or statistics.get("total_actions_recognized")
     )
     result["players_detected"] = result["player_count"]
     result["total_frames"] = _safe_int(
@@ -278,6 +279,10 @@ def estimate_accuracy(
         for track in tracks
         if _safe_float(track.get("latest_confidence")) > 0
     ]
+    if not latest_confidences:
+        average_latest_confidence = _safe_float(tracking_stats.get("average_latest_confidence"))
+        if average_latest_confidence > 0:
+            latest_confidences = [average_latest_confidence]
     average_track_confidence = (
         sum(latest_confidences) / len(latest_confidences) if latest_confidences else 0.65
     )
@@ -289,6 +294,11 @@ def estimate_accuracy(
             for action in actions
             if isinstance(action, dict) and _safe_float(action.get("confidence")) > 0
         ]
+    if not action_confidences:
+        action_stats = statistics.get("action_stats") or {}
+        average_action_confidence = _safe_float(action_stats.get("average_confidence"))
+        if average_action_confidence > 0:
+            action_confidences = [average_action_confidence]
     average_action_confidence = (
         sum(action_confidences) / len(action_confidences) if action_confidences else 0.6
     )

@@ -415,9 +415,41 @@ class BasketballAnalyzer:
         
         # 跟踪统计
         tracking_stats = self.tracker.get_track_statistics()
+        player_tracks = self.tracker.get_player_tracks()
+        player_track_lengths = [track.get_length() for track in player_tracks]
+        latest_confidences = [
+            track.get_latest_detection().confidence
+            for track in player_tracks
+            if track.get_latest_detection() is not None
+        ]
+        tracking_stats["average_track_length"] = (
+            round(sum(player_track_lengths) / len(player_track_lengths), 2)
+            if player_track_lengths
+            else 0.0
+        )
+        tracking_stats["longest_track_length"] = max(player_track_lengths, default=0)
+        tracking_stats["average_latest_confidence"] = (
+            round(sum(latest_confidences) / len(latest_confidences), 4)
+            if latest_confidences
+            else 0.0
+        )
         
         # 动作统计
         action_stats = self.behavior_recognizer.get_action_statistics()
+        action_confidences = [action.confidence for action in self.all_actions]
+        action_stats["average_confidence"] = (
+            round(sum(action_confidences) / len(action_confidences), 4)
+            if action_confidences
+            else 0.0
+        )
+        action_stats["max_confidence"] = round(max(action_confidences), 4) if action_confidences else 0.0
+        action_stats["unique_player_count"] = len(
+            {
+                participant
+                for action in self.all_actions
+                for participant in (action.participants or [])
+            }
+        )
         
         # 战术统计
         tactic_stats = {
@@ -436,6 +468,7 @@ class BasketballAnalyzer:
             'tracking_stats': tracking_stats,
             'action_stats': action_stats,
             'tactic_stats': tactic_stats,
+            'player_summaries': self._build_enriched_track_results(player_tracks),
             'analysis_time': datetime.now().isoformat(),
             'total_frames_processed': len(self.all_detections),
             'total_tracks_identified': len(self.all_tracks),
