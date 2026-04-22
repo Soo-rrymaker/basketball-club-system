@@ -172,6 +172,16 @@
           <h3>{{ currentAnalysis.match_info.event_name }}</h3>
           <p>{{ currentAnalysis.match_info.team_a }} vs {{ currentAnalysis.match_info.team_b }}</p>
           <p class="text-muted">{{ formatDateTime(currentAnalysis.match_info.match_time) }}</p>
+          <div v-if="currentAnalysis.detection_results?.source" class="result-source-row">
+            <el-tag :type="getResultSourceTagType(currentAnalysis.detection_results.source)" size="small">
+              {{ getResultSourceLabel(currentAnalysis.detection_results.source) }}
+            </el-tag>
+            <span
+              v-if="currentAnalysis.detection_results?.fallback_used && currentAnalysis.detection_results?.failure_reason"
+              class="result-source-hint">
+              回退原因：{{ currentAnalysis.detection_results.failure_reason }}
+            </span>
+          </div>
         </div>
         
         <div class="results-content" v-if="currentAnalysis.detection_results">
@@ -212,6 +222,18 @@
                       <div class="summary-item">
                         <span class="label">分析完成时间：</span>
                         <span class="value">{{ formatDateTime(currentAnalysis.completed_at) }}</span>
+                      </div>
+                      <div class="summary-item">
+                        <span class="label">结果来源：</span>
+                        <span class="value">
+                          {{ getResultSourceLabel(currentAnalysis.detection_results?.source) }}
+                        </span>
+                      </div>
+                      <div
+                        v-if="currentAnalysis.detection_results?.fallback_used && currentAnalysis.detection_results?.failure_reason"
+                        class="summary-item source-reason">
+                        <span class="label">回退原因：</span>
+                        <span class="value">{{ currentAnalysis.detection_results.failure_reason }}</span>
                       </div>
                     </el-card>
                   </el-col>
@@ -671,6 +693,18 @@ export default {
       const date = new Date(dateTimeString)
       return date.toLocaleString('zh-CN')
     },
+
+    getResultSourceLabel(source) {
+      if (source === 'real') return '真实分析结果'
+      if (source === 'fallback') return '回退模拟结果'
+      return '未知结果来源'
+    },
+
+    getResultSourceTagType(source) {
+      if (source === 'real') return 'success'
+      if (source === 'fallback') return 'warning'
+      return 'info'
+    },
     
     formatFileSize(bytes) {
       if (bytes === 0) return '0 B'
@@ -786,6 +820,19 @@ export default {
   color: #606266;
 }
 
+.result-source-row {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.result-source-hint {
+  font-size: 12px;
+  color: #909399;
+}
+
 .summary-content {
   padding: 10px 0;
 }
@@ -804,6 +851,17 @@ export default {
 .summary-item .value {
   color: #303133;
   font-weight: 600;
+}
+
+.source-reason {
+  align-items: flex-start;
+}
+
+.source-reason .value {
+  max-width: 70%;
+  text-align: right;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .technical-analysis {
