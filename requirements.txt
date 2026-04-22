@@ -1,0 +1,37 @@
+# Django项目依赖
+Django>=4.0.0
+djangorestframework>=3.13.0
+django-cors-headers>=3.10.0
+django-filter>=21.1.0
+django-extensions>=3.1.5
+Pillow>=9.0.0
+
+# 数据库
+sqlite3
+
+# 视频处理和分析依赖
+opencv-python>=4.5.0
+numpy>=1.21.0
+ultralytics>=8.0.0
+scipy>=1.7.0
+moviepy>=1.0.3
+ffmpeg-python>=0.2.0
+
+# 异步任务处理
+celery>=5.2.0
+redis>=4.3.0
+
+# 云存储
+boto3>=1.24.0
+google-cloud-storage>=2.5.0
+
+# 开发工具
+pytest>=7.0.0
+pytest-django>=4.5.0
+black>=22.0.0
+flake8>=4.0.0
+mypy>=0.910
+
+# 前端构建（如果需要）
+nodejs>=16.0.0
+npm>=8.0.0

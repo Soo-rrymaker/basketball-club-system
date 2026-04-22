@@ -1,0 +1,884 @@
+<template>
+  <div class="video-analysis-page">
+    <div class="page-header">
+      <h2>视频分析</h2>
+      <p class="subtitle">上传比赛视频，获取球员表现分析报告</p>
+    </div>
+
+    <div class="content-container">
+      <!-- 上传区域 -->
+      <div class="upload-section">
+        <el-card class="upload-card">
+          <template #header>
+            <div class="clearfix">
+              <span>上传比赛视频</span>
+            </div>
+          </template>
+          <el-form :model="uploadForm" :rules="uploadRules" ref="uploadFormRef" label-width="100px">
+            <el-form-item label="选择比赛" prop="match_id">
+              <el-select v-model="uploadForm.match_id" placeholder="请选择比赛" style="width: 100%">
+                <el-option
+                  v-for="match in matches"
+                  :key="match.id"
+                  :label="`${match.event_name} - ${match.team_a} vs ${match.team_b}`"
+                  :value="match.id">
+                </el-option>
+              </el-select>
+            </el-form-item>
+            
+            <el-form-item label="视频文件" prop="video_file">
+              <el-upload
+                class="video-upload"
+                drag
+                :action="uploadUrl"
+                :headers="uploadHeaders"
+                :data="uploadData"
+                :on-success="handleUploadSuccess"
+                :on-error="handleUploadError"
+                :before-upload="beforeUpload"
+                :show-file-list="false"
+                accept="video/*">
+                <i class="el-icon-upload"></i>
+                <div class="el-upload__text">将视频文件拖到此处，或<em>点击上传</em></div>
+                <template #tip>
+                  <div class="el-upload__tip">支持 MP4、AVI、MOV 等格式，最大 500MB</div>
+                </template>
+              </el-upload>
+              
+              <!-- 分片上传进度显示 -->
+              <div v-if="chunkedUpload.isUploading" class="chunked-upload-progress">
+                <div class="progress-header">
+                  <span>正在上传大文件: {{ chunkedUpload.fileName }}</span>
+                  <el-button type="text" @click="cancelUpload" size="small">取消</el-button>
+                </div>
+                <el-progress 
+                  :percentage="chunkedUpload.progress" 
+                  :stroke-width="8"
+                  :format="formatProgressText"
+                  status="success"
+                  class="upload-progress-bar" />
+                <div class="progress-details">
+                  <span>进度: {{ chunkedUpload.uploadedChunks }}/{{ chunkedUpload.totalChunks }} 分片</span>
+                  <span v-if="chunkedUpload.uploadSpeed > 0">速度: {{ chunkedUpload.uploadSpeed }} KB/s</span>
+                  <span v-if="chunkedUpload.estimatedTime > 0">预计剩余时间: {{ chunkedUpload.estimatedTime }} 秒</span>
+                </div>
+              </div>
+            </el-form-item>
+          </el-form>
+        </el-card>
+      </div>
+
+      <!-- 分析记录列表 -->
+      <div class="analysis-list">
+        <el-card>
+          <template #header>
+            <div class="clearfix">
+              <span>分析记录</span>
+              <el-button type="primary" size="small" @click="refreshList" style="float: right">
+                <i class="el-icon-refresh"></i> 刷新
+              </el-button>
+            </div>
+          </template>
+          
+          <el-table :data="analysisList" v-loading="loading">
+            <el-table-column prop="id" label="ID" width="80"></el-table-column>
+            <el-table-column label="比赛信息" min-width="200">
+              <template #default="{ row }">
+                <div>
+                  <div><strong>{{ row.match_info.event_name }}</strong></div>
+                  <div>{{ row.match_info.team_a }} vs {{ row.match_info.team_b }}</div>
+                  <div class="text-muted">{{ formatDate(row.match_info.match_time) }}</div>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="original_filename" label="视频文件" min-width="150">
+              <template #default="{ row }">
+                <el-tooltip :content="row.original_filename" placement="top">
+                  <span class="filename">{{ truncateFilename(row.original_filename) }}</span>
+                </el-tooltip>
+              </template>
+            </el-table-column>
+            <el-table-column prop="file_size" label="文件大小" width="120">
+              <template #default="{ row }">
+                {{ formatFileSize(row.file_size) }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="status_display" label="状态" width="120">
+              <template #default="{ row }">
+                <el-tag :type="getStatusType(row.status)" size="small">
+                  {{ row.status_display }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="分析进度" width="150">
+              <template #default="{ row }">
+                <div v-if="row.status === 'processing'">
+                  <el-progress 
+                    :percentage="row.progress || 0" 
+                    :stroke-width="6"
+                    :show-text="false"
+                    :status="getProgressStatus(row.progress)"
+                    style="margin-bottom: 5px;" />
+                  <div class="progress-text">
+                    {{ formatProgress(row.progress) }}
+                  </div>
+                </div>
+                <span v-else class="text-muted">--</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="created_at" label="创建时间" width="180">
+              <template #default="{ row }">
+                {{ formatDateTime(row.created_at) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="200" fixed="right">
+              <template #default="{ row }">
+                <el-button
+                  v-if="row.status === 'completed'"
+                  type="primary"
+                  size="small"
+                  @click="viewResults(row)">
+                  查看结果
+                </el-button>
+                <el-button
+                  v-if="row.status === 'failed'"
+                  type="warning"
+                  size="small"
+                  @click="retryAnalysis(row)">
+                  重新分析
+                </el-button>
+                <el-button
+                  v-if="row.status === 'processing'"
+                  type="info"
+                  size="small"
+                  @click="checkStatus(row)">
+                  检查状态
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+      </div>
+    </div>
+
+    <!-- 结果查看对话框 -->
+    <el-dialog
+      title="分析结果"
+      v-model="resultsDialogVisible"
+      width="80%"
+      top="5vh">
+      <div v-if="currentAnalysis">
+        <div class="results-header">
+          <h3>{{ currentAnalysis.match_info.event_name }}</h3>
+          <p>{{ currentAnalysis.match_info.team_a }} vs {{ currentAnalysis.match_info.team_b }}</p>
+          <p class="text-muted">{{ formatDateTime(currentAnalysis.match_info.match_time) }}</p>
+        </div>
+        
+        <div class="results-content" v-if="currentAnalysis.detection_results">
+          <el-tabs v-model="activeTab">
+            <el-tab-pane label="球员统计" name="player_stats">
+              <el-table :data="playerStats" border>
+                <el-table-column prop="player_name" label="球员" width="150"></el-table-column>
+                <el-table-column prop="team" label="球队" width="120"></el-table-column>
+                <el-table-column prop="points" label="得分" width="100"></el-table-column>
+                <el-table-column prop="rebounds" label="篮板" width="100"></el-table-column>
+                <el-table-column prop="assists" label="助攻" width="100"></el-table-column>
+                <el-table-column prop="steals" label="抢断" width="100"></el-table-column>
+                <el-table-column prop="blocks" label="盖帽" width="100"></el-table-column>
+                <el-table-column prop="field_goal_percentage" label="命中率" width="120">
+                  <template #default="{ row }">
+                    {{ (row.field_goal_percentage * 100).toFixed(1) }}%
+                  </template>
+                </el-table-column>
+              </el-table>
+            </el-tab-pane>
+            
+            <el-tab-pane label="比赛摘要" name="match_summary">
+              <div class="summary-content">
+                <el-row :gutter="20">
+                  <el-col :span="12">
+                    <el-card>
+                      <template #header>
+                        <div>比赛基本信息</div>
+                      </template>
+                      <div class="summary-item">
+                        <span class="label">比赛时长：</span>
+                        <span class="value">{{ currentAnalysis.duration || '--' }} 分钟</span>
+                      </div>
+                      <div class="summary-item">
+                        <span class="label">视频分辨率：</span>
+                        <span class="value">{{ currentAnalysis.resolution || '--' }}</span>
+                      </div>
+                      <div class="summary-item">
+                        <span class="label">分析完成时间：</span>
+                        <span class="value">{{ formatDateTime(currentAnalysis.completed_at) }}</span>
+                      </div>
+                    </el-card>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-card>
+                      <template #header>
+                        <div>检测统计</div>
+                      </template>
+                      <div class="summary-item">
+                        <span class="label">检测到的球员：</span>
+                        <span class="value">{{ currentAnalysis.detection_results?.player_count || 0 }} 人</span>
+                      </div>
+                      <div class="summary-item">
+                        <span class="label">检测到的动作：</span>
+                        <span class="value">{{ currentAnalysis.detection_results?.action_count || 0 }} 次</span>
+                      </div>
+                      <div class="summary-item">
+                        <span class="label">分析准确率：</span>
+                        <span class="value">{{ (currentAnalysis.detection_results?.accuracy || 0) * 100 }}%</span>
+                      </div>
+                    </el-card>
+                  </el-col>
+                </el-row>
+              </div>
+            </el-tab-pane>
+            
+            <el-tab-pane label="技术分析" name="technical_analysis">
+              <div class="technical-analysis">
+                <h4>关键表现指标</h4>
+                <el-row :gutter="20">
+                  <el-col :span="8" v-for="metric in keyMetrics" :key="metric.name">
+                    <el-card shadow="hover">
+                      <div class="metric-name">{{ metric.name }}</div>
+                      <div class="metric-value">{{ metric.value }}</div>
+                      <div class="metric-desc">{{ metric.description }}</div>
+                    </el-card>
+                  </el-col>
+                </el-row>
+              </div>
+            </el-tab-pane>
+          </el-tabs>
+        </div>
+        
+        <div v-else class="no-results">
+          <el-empty description="暂无分析结果"></el-empty>
+        </div>
+      </div>
+      
+      <template #footer>
+        <span class="dialog-footer">
+          <el-button @click="resultsDialogVisible = false">关闭</el-button>
+          <el-button type="primary" @click="exportResults" v-if="currentAnalysis?.detection_results">
+            导出报告
+          </el-button>
+        </span>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script>
+import { getMatches } from '@/api'
+import { 
+  getCoachVideoAnalyses, 
+  retryVideoAnalysis, 
+  getVideoAnalysisResults,
+  getVideoAnalysisStatus,
+  initChunkedUpload,
+  uploadChunk,
+  completeChunkedUpload,
+  cancelUpload
+} from '@/api'
+
+export default {
+  name: 'VideoAnalysisPage',
+  data() {
+    return {
+      uploadForm: {
+        match_id: '',
+        video_file: null
+      },
+      uploadRules: {
+        match_id: [
+          { required: true, message: '请选择比赛', trigger: 'change' }
+        ]
+      },
+      matches: [],
+      analysisList: [],
+      loading: false,
+      resultsDialogVisible: false,
+      currentAnalysis: null,
+      activeTab: 'player_stats',
+      playerStats: [],
+      keyMetrics: [],
+      // 分片上传相关状态
+      chunkedUpload: {
+        isUploading: false,
+        progress: 0,
+        uploadId: null,
+        fileName: '',
+        fileSize: 0,
+        totalChunks: 0,
+        uploadedChunks: 0,
+        uploadSpeed: 0,
+        estimatedTime: 0
+      },
+      // 分析进度轮询相关
+      pollingIntervals: {}
+    }
+  },
+  computed: {
+    uploadUrl() {
+      return `${process.env.VUE_APP_API_BASE_URL || ''}/api/video-analysis/`
+    },
+    uploadHeaders() {
+      const token = localStorage.getItem('access_token')
+      return {
+        'Authorization': `Bearer ${token}`
+      }
+    },
+    uploadData() {
+      return {
+        match_id: this.uploadForm.match_id
+      }
+    }
+  },
+  created() {
+    this.loadMatches()
+    this.loadAnalysisList()
+  },
+  
+  beforeUnmount() {
+    // 清理轮询
+    this.cleanupPolling()
+  },
+  methods: {
+    async loadMatches() {
+      try {
+        const response = await getMatches({ page_size: 100 })
+        // request拦截器已经处理了响应，直接使用response
+        this.matches = response.results || response
+      } catch (error) {
+        console.error('加载比赛列表失败:', error)
+        this.$message.error('加载比赛列表失败')
+      }
+    },
+    
+    async loadAnalysisList() {
+      this.loading = true
+      try {
+        const response = await getCoachVideoAnalyses()
+        // request拦截器已经处理了响应，直接使用response
+        this.analysisList = response.results || response
+        
+        // 为正在处理的分析任务启动轮询
+        this.analysisList.forEach(item => {
+          if (item.status === 'processing') {
+            this.startPolling(item.id)
+          }
+        })
+      } catch (error) {
+        console.error('加载分析记录失败:', error)
+        this.$message.error('加载分析记录失败')
+      } finally {
+        this.loading = false
+      }
+    },
+    
+    beforeUpload(file) {
+      const isVideo = file.type.startsWith('video/')
+      const isLt500M = file.size / 1024 / 1024 < 500
+      
+      if (!isVideo) {
+        this.$message.error('请上传视频文件！')
+        return false
+      }
+      
+      // 如果文件大于500MB，使用分片上传
+      if (!isLt500M) {
+        // 检查是否选择了比赛
+        if (!this.uploadForm.match_id) {
+          this.$message.error('请先选择比赛')
+          return false
+        }
+        
+        // 使用分片上传
+        this.handleChunkedUpload(file)
+        return false // 阻止默认上传
+      }
+      
+      return true
+    },
+    
+    handleUploadSuccess(response) {
+      if (response.code === 200) {
+        this.$message.success('视频上传成功，分析任务已启动')
+        this.loadAnalysisList()
+      } else {
+        this.$message.error(response.message || '上传失败')
+      }
+    },
+    
+    handleUploadError() {
+      this.$message.error('视频上传失败')
+    },
+    
+    async viewResults(row) {
+      try {
+        const response = await getVideoAnalysisResults(row.id)
+        // request拦截器已经处理了响应，直接使用response
+        this.currentAnalysis = response
+        this.resultsDialogVisible = true
+        
+        // 解析球员统计数据
+        if (this.currentAnalysis.detection_results?.player_stats) {
+          this.playerStats = this.currentAnalysis.detection_results.player_stats
+        }
+        
+        // 生成关键指标
+        this.generateKeyMetrics()
+      } catch (error) {
+        console.error('获取分析结果失败:', error)
+        this.$message.error('获取分析结果失败')
+      }
+    },
+    
+    async retryAnalysis(row) {
+      try {
+        await retryVideoAnalysis(row.id)
+        this.$message.success('重新分析任务已启动')
+        this.loadAnalysisList()
+      } catch (error) {
+        console.error('重新分析失败:', error)
+        this.$message.error('重新分析失败')
+      }
+    },
+    
+    async checkStatus(row) {
+      try {
+        const response = await getVideoAnalysisStatus(row.id)
+        // 更新进度信息
+        const index = this.analysisList.findIndex(item => item.id === row.id)
+        if (index !== -1) {
+          this.$set(this.analysisList[index], 'progress', response.progress || 0)
+          this.$set(this.analysisList[index], 'status', response.status)
+          this.$set(this.analysisList[index], 'status_display', response.status_display)
+          
+          // 如果状态变为completed，停止轮询
+          if (response.status === 'completed' || response.status === 'failed') {
+            this.stopPolling(row.id)
+          }
+        }
+        
+        this.$message.success(`分析进度: ${response.progress || 0}%`)
+      } catch (error) {
+        console.error('获取分析状态失败:', error)
+        this.$message.error('获取分析状态失败')
+      }
+    },
+    
+    // 开始轮询分析状态
+    startPolling(analysisId) {
+      // 如果已经在轮询，先停止
+      this.stopPolling(analysisId)
+      
+      // 开始新的轮询
+      const intervalId = setInterval(async () => {
+        try {
+          const response = await getVideoAnalysisStatus(analysisId)
+          const index = this.analysisList.findIndex(item => item.id === analysisId)
+          if (index !== -1) {
+            this.$set(this.analysisList[index], 'progress', response.progress || 0)
+            this.$set(this.analysisList[index], 'status', response.status)
+            this.$set(this.analysisList[index], 'status_display', response.status_display)
+            
+            // 如果状态变为completed或failed，停止轮询
+            if (response.status === 'completed' || response.status === 'failed') {
+              this.stopPolling(analysisId)
+            }
+          }
+        } catch (error) {
+          console.error(`轮询分析状态失败 (ID: ${analysisId}):`, error)
+          this.stopPolling(analysisId)
+        }
+      }, 5000) // 每5秒轮询一次
+      
+      this.pollingIntervals[analysisId] = intervalId
+    },
+    
+    // 停止轮询
+    stopPolling(analysisId) {
+      if (this.pollingIntervals[analysisId]) {
+        clearInterval(this.pollingIntervals[analysisId])
+        delete this.pollingIntervals[analysisId]
+      }
+    },
+    
+    // 清理所有轮询
+    cleanupPolling() {
+      Object.keys(this.pollingIntervals).forEach(analysisId => {
+        clearInterval(this.pollingIntervals[analysisId])
+      })
+      this.pollingIntervals = {}
+    },
+    
+    // 分片上传相关方法
+    async handleChunkedUpload(file) {
+      if (!this.uploadForm.match_id) {
+        this.$message.error('请先选择比赛')
+        return false
+      }
+      
+      const CHUNK_SIZE = 5 * 1024 * 1024 // 5MB
+      const totalChunks = Math.ceil(file.size / CHUNK_SIZE)
+      
+      try {
+        // 初始化上传
+        this.chunkedUpload.isUploading = true
+        this.chunkedUpload.fileName = file.name
+        this.chunkedUpload.fileSize = file.size
+        this.chunkedUpload.totalChunks = totalChunks
+        this.chunkedUpload.uploadedChunks = 0
+        this.chunkedUpload.progress = 0
+        this.chunkedUpload.startTime = Date.now()
+        
+        const initResponse = await initChunkedUpload({
+          filename: file.name,
+          file_size: file.size,
+          total_chunks: totalChunks,
+          chunk_size: CHUNK_SIZE,
+          match_id: this.uploadForm.match_id
+        })
+        
+        const uploadId = initResponse.upload_id
+        this.chunkedUpload.uploadId = uploadId
+        
+        // 上传所有分片
+        for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+          const start = chunkIndex * CHUNK_SIZE
+          const end = Math.min(start + CHUNK_SIZE, file.size)
+          const chunk = file.slice(start, end)
+          
+          const formData = new FormData()
+          formData.append('upload_id', uploadId)
+          formData.append('chunk_index', chunkIndex)
+          formData.append('chunk_data', chunk)
+          formData.append('total_chunks', totalChunks)
+          
+          await uploadChunk(formData)
+          
+          this.chunkedUpload.uploadedChunks = chunkIndex + 1
+          this.chunkedUpload.progress = Math.round(((chunkIndex + 1) / totalChunks) * 100)
+          
+          // 更新上传速度估计
+          if (chunkIndex > 0) {
+            const elapsedTime = (Date.now() - this.chunkedUpload.startTime) / 1000
+            const uploadedBytes = (chunkIndex + 1) * CHUNK_SIZE
+            this.chunkedUpload.uploadSpeed = Math.round(uploadedBytes / elapsedTime / 1024) // KB/s
+            const remainingBytes = file.size - uploadedBytes
+            this.chunkedUpload.estimatedTime = Math.round(remainingBytes / (this.chunkedUpload.uploadSpeed * 1024))
+          }
+        }
+        
+        // 完成上传
+        await completeChunkedUpload({
+          upload_id: uploadId,
+          filename: file.name,
+          match_id: this.uploadForm.match_id
+        })
+        
+        this.$message.success('视频上传成功，分析任务已启动')
+        this.loadAnalysisList()
+        
+      } catch (error) {
+        console.error('分片上传失败:', error)
+        this.$message.error('视频上传失败: ' + (error.message || '未知错误'))
+      } finally {
+        this.resetChunkedUpload()
+      }
+    },
+    
+    resetChunkedUpload() {
+      this.chunkedUpload.isUploading = false
+      this.chunkedUpload.progress = 0
+      this.chunkedUpload.uploadId = null
+      this.chunkedUpload.fileName = ''
+      this.chunkedUpload.fileSize = 0
+      this.chunkedUpload.totalChunks = 0
+      this.chunkedUpload.uploadedChunks = 0
+      this.chunkedUpload.uploadSpeed = 0
+      this.chunkedUpload.estimatedTime = 0
+    },
+    
+    cancelUpload() {
+      if (this.chunkedUpload.uploadId) {
+        cancelUpload(this.chunkedUpload.uploadId)
+      }
+      this.resetChunkedUpload()
+      this.$message.info('上传已取消')
+    },
+    
+    generateKeyMetrics() {
+      if (!this.currentAnalysis?.detection_results) return
+      
+      const stats = this.currentAnalysis.detection_results
+      this.keyMetrics = [
+        {
+          name: '最高得分',
+          value: stats.max_points || '--',
+          description: '单场最高得分球员'
+        },
+        {
+          name: '最佳助攻',
+          value: stats.max_assists || '--',
+          description: '单场最多助攻球员'
+        },
+        {
+          name: '最佳篮板',
+          value: stats.max_rebounds || '--',
+          description: '单场最多篮板球员'
+        },
+        {
+          name: '团队命中率',
+          value: stats.team_field_goal_percentage ? `${(stats.team_field_goal_percentage * 100).toFixed(1)}%` : '--',
+          description: '全队投篮命中率'
+        },
+        {
+          name: '三分命中率',
+          value: stats.three_point_percentage ? `${(stats.three_point_percentage * 100).toFixed(1)}%` : '--',
+          description: '全队三分命中率'
+        },
+        {
+          name: '失误控制',
+          value: stats.turnovers || '--',
+          description: '全队总失误数'
+        }
+      ]
+    },
+    
+    exportResults() {
+      // 这里可以实现导出功能
+      this.$message.info('导出功能开发中...')
+    },
+    
+    refreshList() {
+      this.loadAnalysisList()
+    },
+    
+    formatDate(dateString) {
+      if (!dateString) return '--'
+      const date = new Date(dateString)
+      return date.toLocaleDateString('zh-CN')
+    },
+    
+    formatDateTime(dateTimeString) {
+      if (!dateTimeString) return '--'
+      const date = new Date(dateTimeString)
+      return date.toLocaleString('zh-CN')
+    },
+    
+    formatFileSize(bytes) {
+      if (bytes === 0) return '0 B'
+      const k = 1024
+      const sizes = ['B', 'KB', 'MB', 'GB']
+      const i = Math.floor(Math.log(bytes) / Math.log(k))
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
+    },
+    
+    truncateFilename(filename) {
+      if (!filename) return '--'
+      if (filename.length > 20) {
+        return filename.substring(0, 10) + '...' + filename.substring(filename.length - 10)
+      }
+      return filename
+    },
+    
+    getStatusType(status) {
+      const typeMap = {
+        'uploaded': 'info',
+        'processing': 'warning',
+        'completed': 'success',
+        'failed': 'danger'
+      }
+      return typeMap[status] || 'info'
+    },
+    
+    formatProgressText(percentage) {
+      return `上传进度: ${percentage}%`
+    },
+    
+    // 获取进度条状态
+    getProgressStatus(progress) {
+      if (progress >= 100) return 'success'
+      if (progress >= 70) return 'warning'
+      if (progress >= 30) return ''
+      return 'exception'
+    },
+    
+    // 格式化进度显示
+    formatProgress(progress) {
+      if (progress === undefined || progress === null) return '0%'
+      return `${Math.round(progress)}%`
+    }
+  }
+}
+</script>
+
+<style scoped>
+.video-analysis-page {
+  padding: 20px;
+}
+
+.page-header {
+  margin-bottom: 30px;
+}
+
+.page-header h2 {
+  margin: 0;
+  font-size: 24px;
+  color: #303133;
+}
+
+.subtitle {
+  margin: 10px 0 0;
+  color: #909399;
+  font-size: 14px;
+}
+
+.content-container {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.upload-card {
+  margin-bottom: 20px;
+}
+
+.video-upload {
+  width: 100%;
+}
+
+.analysis-list {
+  margin-top: 20px;
+}
+
+.filename {
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.text-muted {
+  color: #909399;
+  font-size: 12px;
+}
+
+.results-header {
+  margin-bottom: 20px;
+}
+
+.results-header h3 {
+  margin: 0 0 10px 0;
+  font-size: 20px;
+  color: #303133;
+}
+
+.results-header p {
+  margin: 5px 0;
+  color: #606266;
+}
+
+.summary-content {
+  padding: 10px 0;
+}
+
+.summary-item {
+  margin-bottom: 10px;
+  display: flex;
+  justify-content: space-between;
+}
+
+.summary-item .label {
+  color: #606266;
+  font-weight: 500;
+}
+
+.summary-item .value {
+  color: #303133;
+  font-weight: 600;
+}
+
+.technical-analysis {
+  padding: 20px 0;
+}
+
+.technical-analysis h4 {
+  margin: 0 0 20px 0;
+  font-size: 18px;
+  color: #303133;
+}
+
+.metric-name {
+  font-size: 14px;
+  color: #606266;
+  margin-bottom: 5px;
+}
+
+.metric-value {
+  font-size: 24px;
+  font-weight: 600;
+  color: #409EFF;
+  margin-bottom: 5px;
+}
+
+.metric-desc {
+  font-size: 12px;
+  color: #909399;
+}
+
+.no-results {
+  text-align: center;
+  padding: 40px 0;
+}
+
+/* 分片上传样式 */
+.chunked-upload-progress {
+  margin-top: 20px;
+  padding: 15px;
+  border: 1px solid #e4e7ed;
+  border-radius: 4px;
+  background-color: #f5f7fa;
+}
+
+.progress-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.progress-header span {
+  font-weight: 600;
+  color: #303133;
+}
+
+.upload-progress-bar {
+  margin-bottom: 10px;
+}
+
+.progress-details {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #909399;
+}
+
+.progress-details span {
+  margin-right: 15px;
+}
+
+/* 分析进度样式 */
+.progress-text {
+  font-size: 12px;
+  color: #606266;
+  text-align: center;
+}
+</style>

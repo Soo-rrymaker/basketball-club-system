@@ -1,0 +1,423 @@
+"""
+行为识别模块
+基于规则实现篮球动作识别：传球、投篮、运球、篮板等
+"""
+import numpy as np
+from typing import List, Dict, Tuple, Optional
+import logging
+from dataclasses import dataclass
+from .detector import Detection
+from .tracker import Track, ByteTrackTracker
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class BasketballAction:
+    """篮球动作数据类"""
+    action_type: str  # 'pass', 'shoot', 'dribble', 'rebound', 'steal', 'block'
+    start_frame: int
+    end_frame: int
+    confidence: float
+    participants: List[int]  # 参与的轨迹ID
+    ball_track_id: Optional[int] = None
+    shooter_id: Optional[int] = None  # 投篮者ID
+    passer_id: Optional[int] = None   # 传球者ID
+    receiver_id: Optional[int] = None # 接球者ID
+    position: Optional[Tuple[float, float]] = None  # 动作发生位置
+    
+    def to_dict(self) -> Dict:
+        """转换为字典"""
+        return {
+            'action_type': self.action_type,
+            'start_frame': self.start_frame,
+            'end_frame': self.end_frame,
+            'confidence': self.confidence,
+            'participants': self.participants,
+            'ball_track_id': self.ball_track_id,
+            'shooter_id': self.shooter_id,
+            'passer_id': self.passer_id,
+            'receiver_id': self.receiver_id,
+            'position': self.position,
+            'duration_frames': self.end_frame - self.start_frame + 1
+        }
+
+
+class BehaviorRecognizer:
+    """行为识别器类"""
+    
+    def __init__(self, court_width: int = 640, court_height: int = 480):
+        """
+        初始化行为识别器
+        
+        Args:
+            court_width: 球场宽度（像素）
+            court_height: 球场高度（像素）
+        """
+        self.court_width = court_width
+        self.court_height = court_height
+        
+        # 动作识别阈值
+        self.pass_distance_threshold = 100  # 像素
+        self.pass_speed_threshold = 200     # 像素/秒
+        self.shoot_speed_threshold = 300    # 像素/秒
+        self.shoot_angle_threshold = 30     # 度（相对于垂直方向）
+        self.dribble_distance_threshold = 50  # 像素
+        self.rebound_distance_threshold = 100 # 像素
+        
+        # 篮筐位置（假设在顶部中间）
+        self.hoop_position = (court_width // 2, 50)
+        
+        # 存储识别的动作
+        self.actions: List[BasketballAction] = []
+    
+    def analyze_tracks(self, tracker: ByteTrackTracker, fps: float = 30.0) -> List[BasketballAction]:
+        """
+        分析轨迹数据，识别篮球动作
+        
+        Args:
+            tracker: 跟踪器对象
+            fps: 视频帧率
+            
+        Returns:
+            List[BasketballAction]: 识别的动作列表
+        """
+        self.actions.clear()
+        
+        # 获取球员和篮球轨迹
+        player_tracks = tracker.get_player_tracks()
+        ball_tracks = tracker.get_ball_tracks()
+        
+        if not ball_tracks:
+            logger.warning("未检测到篮球轨迹")
+            return []
+        
+        # 识别各种动作
+        self._detect_passes(player_tracks, ball_tracks, fps)
+        self._detect_shots(player_tracks, ball_tracks, fps)
+        self._detect_dribbles(player_tracks, ball_tracks, fps)
+        self._detect_rebounds(player_tracks, ball_tracks, fps)
+        
+        # 按开始帧排序
+        self.actions.sort(key=lambda a: a.start_frame)
+        
+        logger.info(f"识别到 {len(self.actions)} 个篮球动作")
+        return self.actions
+    
+    def _detect_passes(self, player_tracks: List[Track], ball_tracks: List[Track], fps: float):
+        """检测传球动作"""
+        for ball_track in ball_tracks:
+            ball_positions = ball_track.get_trajectory()
+            ball_frames = ball_track.get_frames()
+            
+            if len(ball_positions) < 2:
+                continue
+            
+            # 计算篮球速度
+            ball_speeds = self._calculate_speeds(ball_positions, ball_frames, fps)
+            
+            # 寻找高速移动段（可能是传球）
+            for i in range(len(ball_speeds)):
+                if ball_speeds[i] > self.pass_speed_threshold:
+                    start_idx = max(0, i - 2)
+                    end_idx = min(len(ball_speeds) - 1, i + 2)
+                    
+                    # 检查这段移动是否从一个球员到另一个球员
+                    passer = self._find_nearest_player(player_tracks, ball_positions[start_idx], ball_frames[start_idx])
+                    receiver = self._find_nearest_player(player_tracks, ball_positions[end_idx], ball_frames[end_idx])
+                    
+                    if passer and receiver and passer.track_id != receiver.track_id:
+                        # 计算传球距离
+                        pass_distance = np.sqrt(
+                            (ball_positions[end_idx][0] - ball_positions[start_idx][0])**2 +
+                            (ball_positions[end_idx][1] - ball_positions[start_idx][1])**2
+                        )
+                        
+                        if pass_distance > self.pass_distance_threshold:
+                            # 创建传球动作
+                            action = BasketballAction(
+                                action_type='pass',
+                                start_frame=ball_frames[start_idx],
+                                end_frame=ball_frames[end_idx],
+                                confidence=min(1.0, ball_speeds[i] / 500),  # 速度越快置信度越高
+                                participants=[passer.track_id, receiver.track_id],
+                                ball_track_id=ball_track.track_id,
+                                passer_id=passer.track_id,
+                                receiver_id=receiver.track_id,
+                                position=ball_positions[start_idx]
+                            )
+                            
+                            self.actions.append(action)
+                            logger.info(f"检测到传球: {passer.track_id} -> {receiver.track_id}, "
+                                       f"帧 {ball_frames[start_idx]}-{ball_frames[end_idx]}")
+    
+    def _detect_shots(self, player_tracks: List[Track], ball_tracks: List[Track], fps: float):
+        """检测投篮动作"""
+        for ball_track in ball_tracks:
+            ball_positions = ball_track.get_trajectory()
+            ball_frames = ball_track.get_frames()
+            
+            if len(ball_positions) < 2:
+                continue
+            
+            # 计算篮球速度
+            ball_speeds = self._calculate_speeds(ball_positions, ball_frames, fps)
+            
+            # 寻找向篮筐的高速移动
+            for i in range(len(ball_speeds)):
+                if ball_speeds[i] > self.shoot_speed_threshold:
+                    # 检查移动方向是否指向篮筐
+                    if i < len(ball_positions) - 1:
+                        start_pos = ball_positions[i]
+                        end_pos = ball_positions[i + 1]
+                        
+                        # 计算移动方向
+                        dx = end_pos[0] - start_pos[0]
+                        dy = end_pos[1] - start_pos[1]
+                        
+                        # 计算到篮筐的方向
+                        to_hoop_dx = self.hoop_position[0] - start_pos[0]
+                        to_hoop_dy = self.hoop_position[1] - start_pos[1]
+                        
+                        # 计算角度差
+                        move_angle = np.degrees(np.arctan2(dy, dx)) % 360
+                        hoop_angle = np.degrees(np.arctan2(to_hoop_dy, to_hoop_dx)) % 360
+                        angle_diff = abs(move_angle - hoop_angle) % 360
+                        angle_diff = min(angle_diff, 360 - angle_diff)
+                        
+                        if angle_diff < self.shoot_angle_threshold:
+                            # 寻找最近的球员（投篮者）
+                            shooter = self._find_nearest_player(player_tracks, start_pos, ball_frames[i])
+                            
+                            if shooter:
+                                # 创建投篮动作
+                                action = BasketballAction(
+                                    action_type='shoot',
+                                    start_frame=ball_frames[i],
+                                    end_frame=ball_frames[min(i + 5, len(ball_frames) - 1)],
+                                    confidence=min(1.0, ball_speeds[i] / 400),
+                                    participants=[shooter.track_id],
+                                    ball_track_id=ball_track.track_id,
+                                    shooter_id=shooter.track_id,
+                                    position=start_pos
+                                )
+                                
+                                self.actions.append(action)
+                                logger.info(f"检测到投篮: 球员 {shooter.track_id}, "
+                                           f"帧 {ball_frames[i]}")
+    
+    def _detect_dribbles(self, player_tracks: List[Track], ball_tracks: List[Track], fps: float):
+        """检测运球动作"""
+        for player_track in player_tracks:
+            player_positions = player_track.get_trajectory()
+            player_frames = player_track.get_frames()
+            
+            if len(player_positions) < 10:  # 需要足够长的轨迹
+                continue
+            
+            # 寻找篮球始终靠近球员的时段
+            for ball_track in ball_tracks:
+                ball_positions = ball_track.get_trajectory()
+                ball_frames = ball_track.get_frames()
+                
+                dribble_start = None
+                dribble_frames = []
+                
+                for i, player_frame in enumerate(player_frames):
+                    # 找到对应帧的篮球位置
+                    ball_idx = self._find_nearest_frame_index(ball_frames, player_frame)
+                    if ball_idx is None:
+                        continue
+                    
+                    # 计算球员和篮球的距离
+                    distance = np.sqrt(
+                        (player_positions[i][0] - ball_positions[ball_idx][0])**2 +
+                        (player_positions[i][1] - ball_positions[ball_idx][1])**2
+                    )
+                    
+                    if distance < self.dribble_distance_threshold:
+                        if dribble_start is None:
+                            dribble_start = player_frame
+                        dribble_frames.append(player_frame)
+                    else:
+                        # 运球结束
+                        if dribble_start is not None and len(dribble_frames) >= 5:  # 至少5帧
+                            # 创建运球动作
+                            action = BasketballAction(
+                                action_type='dribble',
+                                start_frame=dribble_start,
+                                end_frame=dribble_frames[-1],
+                                confidence=min(1.0, len(dribble_frames) / 30),  # 越长置信度越高
+                                participants=[player_track.track_id],
+                                ball_track_id=ball_track.track_id,
+                                position=player_positions[i]
+                            )
+                            
+                            self.actions.append(action)
+                            logger.info(f"检测到运球: 球员 {player_track.track_id}, "
+                                       f"帧 {dribble_start}-{dribble_frames[-1]}")
+                        
+                        dribble_start = None
+                        dribble_frames = []
+    
+    def _detect_rebounds(self, player_tracks: List[Track], ball_tracks: List[Track], fps: float):
+        """检测篮板动作"""
+        for ball_track in ball_tracks:
+            ball_positions = ball_track.get_trajectory()
+            ball_frames = ball_track.get_frames()
+            
+            if len(ball_positions) < 3:
+                continue
+            
+            # 寻找篮球在篮筐附近改变方向的时刻
+            for i in range(1, len(ball_positions) - 1):
+                # 检查是否在篮筐附近
+                distance_to_hoop = np.sqrt(
+                    (ball_positions[i][0] - self.hoop_position[0])**2 +
+                    (ball_positions[i][1] - self.hoop_position[1])**2
+                )
+                
+                if distance_to_hoop < self.rebound_distance_threshold:
+                    # 检查速度方向变化
+                    prev_dx = ball_positions[i][0] - ball_positions[i-1][0]
+                    prev_dy = ball_positions[i][1] - ball_positions[i-1][1]
+                    next_dx = ball_positions[i+1][0] - ball_positions[i][0]
+                    next_dy = ball_positions[i+1][1] - ball_positions[i][1]
+                    
+                    # 计算方向变化角度
+                    prev_angle = np.degrees(np.arctan2(prev_dy, prev_dx)) % 360
+                    next_angle = np.degrees(np.arctan2(next_dy, next_dx)) % 360
+                    angle_diff = abs(prev_angle - next_angle) % 360
+                    angle_diff = min(angle_diff, 360 - angle_diff)
+                    
+                    # 如果方向变化很大（>90度），可能是篮板
+                    if angle_diff > 90:
+                        # 寻找最近的球员（抢篮板者）
+                        rebounder = self._find_nearest_player(player_tracks, ball_positions[i+1], ball_frames[i+1])
+                        
+                        if rebounder:
+                            # 创建篮板动作
+                            action = BasketballAction(
+                                action_type='rebound',
+                                start_frame=ball_frames[i-1],
+                                end_frame=ball_frames[i+1],
+                                confidence=min(1.0, angle_diff / 180),
+                                participants=[rebounder.track_id],
+                                ball_track_id=ball_track.track_id,
+                                position=ball_positions[i]
+                            )
+                            
+                            self.actions.append(action)
+                            logger.info(f"检测到篮板: 球员 {rebounder.track_id}, "
+                                       f"帧 {ball_frames[i]}")
+    
+    def _calculate_speeds(self, positions: List[Tuple[float, float]], 
+                         frames: List[int], fps: float) -> List[float]:
+        """计算速度序列"""
+        if len(positions) < 2:
+            return []
+        
+        speeds = []
+        for i in range(1, len(positions)):
+            dx = positions[i][0] - positions[i-1][0]
+            dy = positions[i][1] - positions[i-1][1]
+            distance = np.sqrt(dx**2 + dy**2)
+            
+            dt = (frames[i] - frames[i-1]) / fps if fps > 0 else 1.0
+            speed = distance / dt if dt > 0 else 0.0
+            speeds.append(speed)
+        
+        return speeds
+    
+    def _find_nearest_player(self, player_tracks: List[Track], 
+                            position: Tuple[float, float], frame: int) -> Optional[Track]:
+        """寻找距离指定位置最近的球员"""
+        if not player_tracks:
+            return None
+        
+        nearest_track = None
+        min_distance = float('inf')
+        
+        for track in player_tracks:
+            track_position = track.get_position_at_frame(frame)
+            if track_position:
+                distance = np.sqrt(
+                    (track_position[0] - position[0])**2 +
+                    (track_position[1] - position[1])**2
+                )
+                
+                if distance < min_distance:
+                    min_distance = distance
+                    nearest_track = track
+        
+        return nearest_track if min_distance < 200 else None  # 200像素阈值
+    
+    def _find_nearest_frame_index(self, frames: List[int], target_frame: int) -> Optional[int]:
+        """寻找最接近目标帧的索引"""
+        if not frames:
+            return None
+        
+        # 二分查找
+        left, right = 0, len(frames) - 1
+        while left <= right:
+            mid = (left + right) // 2
+            if frames[mid] == target_frame:
+                return mid
+            elif frames[mid] < target_frame:
+                left = mid + 1
+            else:
+                right = mid - 1
+        
+        # 返回最接近的帧
+        if left >= len(frames):
+            return len(frames) - 1
+        elif right < 0:
+            return 0
+        else:
+            # 比较左右两个候选
+            left_diff = abs(frames[left] - target_frame)
+            right_diff = abs(frames[right] - target_frame)
+            return left if left_diff < right_diff else right
+    
+    def get_action_statistics(self) -> Dict:
+        """获取动作统计信息"""
+        action_counts = {}
+        for action in self.actions:
+            action_type = action.action_type
+            action_counts[action_type] = action_counts.get(action_type, 0) + 1
+        
+        return {
+            'total_actions': len(self.actions),
+            'action_counts': action_counts,
+            'pass_count': action_counts.get('pass', 0),
+            'shoot_count': action_counts.get('shoot', 0),
+            'dribble_count': action_counts.get('dribble', 0),
+            'rebound_count': action_counts.get('rebound', 0)
+        }
+    
+    def get_actions_by_type(self, action_type: str) -> List[BasketballAction]:
+        """按类型获取动作"""
+        return [action for action in self.actions if action.action_type == action_type]
+    
+    def get_actions_in_range(self, start_frame: int, end_frame: int) -> List[BasketballAction]:
+        """获取指定帧范围内的动作"""
+        return [action for action in self.actions 
+                if action.start_frame <= end_frame and action.end_frame >= start_frame]
+    
+    def clear_actions(self):
+        """清空动作列表"""
+        self.actions.clear()
+
+
+if __name__ == "__main__":
+    # 测试代码
+    import logging
+    
+    # 设置日志
+    logging.basicConfig(level=logging.INFO)
+    
+    print("=== 测试行为识别器 ===")
+    
+    # 创建测试轨迹
+    from .tracker import Track, ByteTrackTracker
+    from .detector import Detector
