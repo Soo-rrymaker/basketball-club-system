@@ -153,6 +153,7 @@ start_d_project.bat
 
 - [Git 开发规范](D:/projects/basketball-club-system/docs/development/git-workflow.md)
 - [视频分析结果字段协议](D:/projects/basketball-club-system/docs/design/video_analysis/result_schema.md)
+- [视频分析模块职责边界](D:/projects/basketball-club-system/docs/design/video_analysis/module_boundaries.md)
 
 ## 视频分析模块说明
 
