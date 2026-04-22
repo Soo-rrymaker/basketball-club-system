@@ -95,6 +95,8 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertAlmostEqual(result["team_field_goal_percentage"], 0.5)
         self.assertAlmostEqual(result["three_point_percentage"], 0.3665, places=4)
         self.assertGreaterEqual(result["turnovers"], 10)
+        self.assertGreater(result["accuracy"], 0.65)
+        self.assertLess(result["accuracy"], 0.75)
         self.assertTrue(result["analysis_summary"]["key_insights"])
         self.assertTrue(result["analysis_summary"]["recommendations"])
 
@@ -102,6 +104,30 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         result = format_analysis_result(None)
 
         self.assertEqual(result, build_default_result())
+
+    def test_format_analysis_result_prefers_real_player_identity_and_scoring_fields(self):
+        analysis_results = {
+            "tracks": [
+                {
+                    "track_id": 18,
+                    "player_name": "Player 18",
+                    "team": "team_b",
+                    "field_goal_made": 3,
+                    "field_goal_attempted": 6,
+                    "three_point_made": 2,
+                    "three_point_attempted": 4,
+                    "free_throw_made": 1,
+                    "free_throw_attempted": 2,
+                }
+            ],
+            "actions": [],
+        }
+
+        result = format_analysis_result(analysis_results)
+
+        self.assertEqual(result["player_stats"][0]["player_name"], "Player 18")
+        self.assertEqual(result["player_stats"][0]["team"], "team_b")
+        self.assertEqual(result["player_stats"][0]["points"], 9)
 
 
 class BasketballAnalyzerResultTests(SimpleTestCase):

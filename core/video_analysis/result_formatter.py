@@ -105,7 +105,8 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     )
 
     result["accuracy"] = estimate_accuracy(
-        player_count=result["player_count"],
+        analysis_results=analysis_results,
+        player_stats=player_stats,
         action_count=result["action_count"],
     )
 
@@ -127,7 +128,12 @@ def format_player_stats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
         points = _safe_int(track.get("points"))
         if points == 0:
-            points = field_goal_made * 2 + three_point_made + free_throw_made
+            two_point_made = max(0, field_goal_made - three_point_made)
+            points = two_point_made * 2 + three_point_made * 3 + free_throw_made
+
+        team = track.get("team")
+        if team not in {"team_a", "team_b"}:
+            team = _determine_team_from_track(track, index)
 
         rebounds = _safe_int(track.get("rebounds")) or max(1, player_number % 10)
         assists = _safe_int(track.get("assists")) or max(1, player_number % 5)
@@ -137,8 +143,8 @@ def format_player_stats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         player_stats.append(
             {
                 "player_number": player_number,
-                "player_name": f"Player {player_number}",
-                "team": _determine_team_from_track(track, index),
+                "player_name": track.get("player_name") or f"Player {player_number}",
+                "team": team,
                 "points": points,
                 "rebounds": rebounds,
                 "assists": assists,
@@ -252,19 +258,57 @@ def format_analysis_summary(
     }
 
 
-def estimate_accuracy(player_count: int, action_count: int) -> float:
-    """
-    为当前前端协议提供保守的准确率占位值。
-
-    说明：
-    - 当前真实分析输出没有天然准确率字段
-    - 这里优先保证前端结构稳定，后续可替换为更真实的质量指标
-    """
+def estimate_accuracy(
+    analysis_results: Dict[str, Any],
+    player_stats: List[Dict[str, Any]],
+    action_count: int,
+) -> float:
+    """为当前前端结构提供基于真实输出质量的保守估算值。"""
+    player_count = len(player_stats)
     if player_count <= 0:
         return 0.0
-    if action_count <= 0:
-        return 0.7
-    return 0.8
+
+    tracks = analysis_results.get("tracks") or []
+    actions = analysis_results.get("actions") or []
+    statistics = analysis_results.get("statistics") or {}
+    tracking_stats = statistics.get("tracking_stats") or {}
+
+    latest_confidences = [
+        _safe_float(track.get("latest_confidence"))
+        for track in tracks
+        if _safe_float(track.get("latest_confidence")) > 0
+    ]
+    average_track_confidence = (
+        sum(latest_confidences) / len(latest_confidences) if latest_confidences else 0.65
+    )
+
+    action_confidences = []
+    if isinstance(actions, list):
+        action_confidences = [
+            _safe_float(action.get("confidence"))
+            for action in actions
+            if isinstance(action, dict) and _safe_float(action.get("confidence")) > 0
+        ]
+    average_action_confidence = (
+        sum(action_confidences) / len(action_confidences) if action_confidences else 0.6
+    )
+
+    active_tracks = _safe_int(tracking_stats.get("active_tracks"))
+    tracked_players = _safe_int(tracking_stats.get("player_tracks")) or player_count
+    track_stability = (
+        min(active_tracks / tracked_players, 1.0)
+        if tracked_players > 0 and active_tracks > 0
+        else 0.75
+    )
+    action_coverage = min(action_count / max(player_count, 1), 1.0)
+
+    estimated = (
+        average_track_confidence * 0.45
+        + average_action_confidence * 0.25
+        + track_stability * 0.2
+        + action_coverage * 0.1
+    )
+    return round(max(0.0, min(estimated, 0.99)), 4)
 
 
 def _build_empty_team_stats() -> Dict[str, Any]:
