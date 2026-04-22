@@ -5,6 +5,7 @@ import os
 import time
 import logging
 from django.conf import settings
+from django.utils import timezone
 from .models import VideoAnalysis
 from .cloud_storage import cloud_storage_service
 from .video_analysis.result_formatter import format_analysis_result
@@ -26,9 +27,10 @@ def analyze_video(video_analysis_id):
         
         # 步骤0: 智能压缩视频
         logger.info("步骤0: 智能压缩视频")
+        video_path = video_analysis.video_file.path
+        video_info = {}
         try:
             from .video_compression import video_compression_service
-            video_path = video_analysis.video_file.path
             
             # 获取视频信息
             video_info = video_compression_service.get_video_info(video_path)
@@ -90,12 +92,24 @@ def analyze_video(video_analysis_id):
             if success:
                 # 获取实际的分析结果
                 results = analyzer.get_analysis_results()
+                analysis_video_info = results.get('video_info') or {}
                 
                 # 转换为系统需要的格式
                 analysis_result = _generate_analysis_result(results, video_analysis)
                 
                 # 更新状态为完成
                 video_analysis.status = 'completed'
+                video_analysis.duration = (
+                    analysis_video_info.get('duration')
+                    or video_info.get('duration')
+                    or video_analysis.duration
+                )
+                video_analysis.resolution = (
+                    analysis_video_info.get('resolution')
+                    or video_info.get('resolution')
+                    or video_analysis.resolution
+                )
+                video_analysis.completed_at = timezone.now()
                 video_analysis.detection_results = analysis_result
                 video_analysis.analysis_result = analysis_result  # 同时保存到两个字段
                 
@@ -109,6 +123,9 @@ def analyze_video(video_analysis_id):
             # 如果实际分析失败，回退到模拟分析
             logger.warning("回退到模拟分析")
             video_analysis.status = 'completed'
+            video_analysis.duration = video_info.get('duration') or video_analysis.duration
+            video_analysis.resolution = video_info.get('resolution') or video_analysis.resolution
+            video_analysis.completed_at = timezone.now()
             simulated_result = _generate_simulated_result(video_analysis)
             video_analysis.detection_results = simulated_result
             video_analysis.analysis_result = simulated_result
@@ -128,6 +145,7 @@ def analyze_video(video_analysis_id):
         try:
             video_analysis = VideoAnalysis.objects.get(id=video_analysis_id)
             video_analysis.status = 'failed'
+            video_analysis.completed_at = timezone.now()
             video_analysis.save()
         except:
             pass
