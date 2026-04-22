@@ -110,6 +110,17 @@
                 </el-tag>
               </template>
             </el-table-column>
+            <el-table-column label="结果来源" width="130">
+              <template #default="{ row }">
+                <el-tag
+                  v-if="row.detection_results?.source"
+                  :type="getResultSourceTagType(row.detection_results.source)"
+                  size="small">
+                  {{ getResultSourceLabel(row.detection_results.source) }}
+                </el-tag>
+                <span v-else class="text-muted">--</span>
+              </template>
+            </el-table-column>
             <el-table-column label="分析进度" width="150">
               <template #default="{ row }">
                 <div v-if="row.status === 'processing'">
