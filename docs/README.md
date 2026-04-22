@@ -41,6 +41,7 @@
 - [视频分析实现报告](D:/projects/basketball-club-system/docs/design/video_analysis/implementation_report.md)
 - [视频分析结果字段协议](D:/projects/basketball-club-system/docs/design/video_analysis/result_schema.md)
 - [视频分析模块职责边界](D:/projects/basketball-club-system/docs/design/video_analysis/module_boundaries.md)
+- [最小真实视频分析闭环设计](D:/projects/basketball-club-system/docs/design/video_analysis/minimum_pipeline_plan.md)
 - [业务需求文档](D:/projects/basketball-club-system/docs/requirements/business_requirements.md)
 - [功能需求文档](D:/projects/basketball-club-system/docs/requirements/functional_requirements.md)
 - [非功能需求文档](D:/projects/basketball-club-system/docs/requirements/non_functional_requirements.md)
