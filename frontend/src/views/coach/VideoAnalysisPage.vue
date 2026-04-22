@@ -257,6 +257,39 @@
                     </el-card>
                   </el-col>
                 </el-row>
+
+                <div v-if="hasAnalysisSummary()" class="analysis-summary-section">
+                  <el-row :gutter="20">
+                    <el-col :span="12">
+                      <el-card>
+                        <template #header>
+                          <div>分析结论</div>
+                        </template>
+                        <ul class="analysis-summary-list">
+                          <li
+                            v-for="(item, index) in getAnalysisInsights()"
+                            :key="`insight-${index}`">
+                            {{ item }}
+                          </li>
+                        </ul>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="12">
+                      <el-card>
+                        <template #header>
+                          <div>改进建议</div>
+                        </template>
+                        <ul class="analysis-summary-list">
+                          <li
+                            v-for="(item, index) in getAnalysisRecommendations()"
+                            :key="`recommendation-${index}`">
+                            {{ item }}
+                          </li>
+                        </ul>
+                      </el-card>
+                    </el-col>
+                  </el-row>
+                </div>
               </div>
             </el-tab-pane>
             
@@ -736,6 +769,18 @@ export default {
         }))
         .filter(item => item.value > 0)
     },
+
+    hasAnalysisSummary() {
+      return this.getAnalysisInsights().length > 0 || this.getAnalysisRecommendations().length > 0
+    },
+
+    getAnalysisInsights() {
+      return this.currentAnalysis?.detection_results?.analysis_summary?.key_insights || []
+    },
+
+    getAnalysisRecommendations() {
+      return this.currentAnalysis?.detection_results?.analysis_summary?.recommendations || []
+    },
     
     formatFileSize(bytes) {
       if (bytes === 0) return '0 B'
@@ -866,6 +911,21 @@ export default {
 
 .summary-content {
   padding: 10px 0;
+}
+
+.analysis-summary-section {
+  margin-top: 20px;
+}
+
+.analysis-summary-list {
+  margin: 0;
+  padding-left: 18px;
+  color: #606266;
+  line-height: 1.8;
+}
+
+.analysis-summary-list li + li {
+  margin-top: 8px;
 }
 
 .summary-item {
