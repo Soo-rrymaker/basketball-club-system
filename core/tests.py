@@ -455,6 +455,10 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
         self.assertGreater(analyzer.statistics["tracking_stats"]["average_track_length"], 0)
         self.assertGreater(analyzer.statistics["tracking_stats"]["average_latest_confidence"], 0)
         self.assertAlmostEqual(analyzer.statistics["action_stats"]["average_confidence"], 0.82)
+        runtime_metadata = analyzer.get_runtime_metadata()
+        self.assertEqual(runtime_metadata["tracking"]["player_tracks"], 1)
+        self.assertEqual(runtime_metadata["actions"]["total_actions"], 1)
+        self.assertEqual(runtime_metadata["tactics"]["total_tactics"], 0)
 
     def test_analyze_video_keeps_base_results_when_action_and_tactic_recognition_fail(self):
         analyzer = BasketballAnalyzer()
@@ -661,6 +665,13 @@ class AnalyzeVideoTaskTests(TestCase):
         self.assertFalse(self.video_analysis.detection_results["fallback_used"])
         self.assertEqual(self.video_analysis.detection_results["failure_reason"], "")
         self.assertIn("metadata", self.video_analysis.detection_results)
+        self.assertEqual(self.video_analysis.detection_results["stage"], "completed")
+        self.assertTrue(self.video_analysis.detection_results["processing_started_at"])
+        self.assertEqual(
+            self.video_analysis.detection_results["metadata"]["pipeline"]["video_analysis_id"],
+            self.video_analysis.id,
+        )
+        self.assertIn("analyzer", self.video_analysis.detection_results["metadata"])
 
     @patch("core.tasks._generate_simulated_result")
     @patch("core.tasks.cloud_storage_service.upload_video")
@@ -707,7 +718,12 @@ class AnalyzeVideoTaskTests(TestCase):
         self.assertEqual(self.video_analysis.detection_results["player_count"], 3)
         self.assertEqual(self.video_analysis.detection_results["source"], "fallback")
         self.assertTrue(self.video_analysis.detection_results["fallback_used"])
+        self.assertEqual(self.video_analysis.detection_results["stage"], "fallback_completed")
         self.assertIn("mock analyzer failure", self.video_analysis.detection_results["failure_reason"])
+        self.assertEqual(
+            self.video_analysis.detection_results["metadata"]["pipeline"]["video_analysis_id"],
+            self.video_analysis.id,
+        )
         self.assertEqual(
             self.video_analysis.analysis_result["analysis_summary"]["key_insights"],
             ["fallback"],
@@ -764,4 +780,9 @@ class AnalyzeVideoTaskTests(TestCase):
         self.video_analysis.refresh_from_db()
         self.assertEqual(self.video_analysis.detection_results["source"], "fallback")
         self.assertTrue(self.video_analysis.detection_results["fallback_used"])
+        self.assertEqual(self.video_analysis.detection_results["stage"], "fallback_completed")
         self.assertIn("真实分析结果为空或无效", self.video_analysis.detection_results["failure_reason"])
+        self.assertEqual(
+            self.video_analysis.detection_results["metadata"]["pipeline"]["video_analysis_id"],
+            self.video_analysis.id,
+        )

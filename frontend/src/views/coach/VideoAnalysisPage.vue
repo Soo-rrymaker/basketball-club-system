@@ -113,10 +113,10 @@
             <el-table-column label="结果来源" width="130">
               <template #default="{ row }">
                 <el-tag
-                  v-if="row.detection_results?.source"
-                  :type="getResultSourceTagType(row.detection_results.source)"
+                  v-if="getAnalysisResultSource(row)"
+                  :type="getResultSourceTagType(getAnalysisResultSource(row))"
                   size="small">
-                  {{ getResultSourceLabel(row.detection_results.source) }}
+                  {{ getResultSourceLabel(getAnalysisResultSource(row)) }}
                 </el-tag>
                 <span v-else class="text-muted">--</span>
               </template>
@@ -183,14 +183,14 @@
           <h3>{{ currentAnalysis.match_info.event_name }}</h3>
           <p>{{ currentAnalysis.match_info.team_a }} vs {{ currentAnalysis.match_info.team_b }}</p>
           <p class="text-muted">{{ formatDateTime(currentAnalysis.match_info.match_time) }}</p>
-          <div v-if="currentAnalysis.detection_results?.source" class="result-source-row">
-            <el-tag :type="getResultSourceTagType(currentAnalysis.detection_results.source)" size="small">
-              {{ getResultSourceLabel(currentAnalysis.detection_results.source) }}
+          <div v-if="getCurrentResultSource()" class="result-source-row">
+            <el-tag :type="getResultSourceTagType(getCurrentResultSource())" size="small">
+              {{ getResultSourceLabel(getCurrentResultSource()) }}
             </el-tag>
             <span
-              v-if="currentAnalysis.detection_results?.fallback_used && currentAnalysis.detection_results?.failure_reason"
+              v-if="isCurrentFallbackResult() && getCurrentFailureReason()"
               class="result-source-hint">
-              回退原因：{{ currentAnalysis.detection_results.failure_reason }}
+              回退原因：{{ getCurrentFailureReason() }}
             </span>
           </div>
         </div>
@@ -237,14 +237,18 @@
                       <div class="summary-item">
                         <span class="label">结果来源：</span>
                         <span class="value">
-                          {{ getResultSourceLabel(currentAnalysis.detection_results?.source) }}
+                          {{ getResultSourceLabel(getCurrentResultSource()) }}
                         </span>
                       </div>
                       <div
-                        v-if="currentAnalysis.detection_results?.fallback_used && currentAnalysis.detection_results?.failure_reason"
+                        v-if="isCurrentFallbackResult() && getCurrentFailureReason()"
                         class="summary-item source-reason">
                         <span class="label">回退原因：</span>
-                        <span class="value">{{ currentAnalysis.detection_results.failure_reason }}</span>
+                        <span class="value">{{ getCurrentFailureReason() }}</span>
+                      </div>
+                      <div v-if="getCurrentResultStage()" class="summary-item">
+                        <span class="label">处理阶段：</span>
+                        <span class="value">{{ getResultStageLabel(getCurrentResultStage()) }}</span>
                       </div>
                     </el-card>
                   </el-col>
@@ -799,10 +803,56 @@ export default {
       return date.toLocaleString('zh-CN')
     },
 
+    getDetectionResults(record) {
+      return record?.detection_results || {}
+    },
+
+    getAnalysisResultSource(record) {
+      const result = this.getDetectionResults(record)
+      return result.source || result.metadata?.source || ''
+    },
+
+    getAnalysisFallbackUsed(record) {
+      const result = this.getDetectionResults(record)
+      return Boolean(result.fallback_used ?? result.metadata?.fallback_used)
+    },
+
+    getAnalysisFailureReason(record) {
+      const result = this.getDetectionResults(record)
+      return result.failure_reason || result.metadata?.failure_reason || ''
+    },
+
+    getAnalysisResultStage(record) {
+      const result = this.getDetectionResults(record)
+      return result.stage || result.metadata?.stage || ''
+    },
+
+    getCurrentResultSource() {
+      return this.getAnalysisResultSource(this.currentAnalysis)
+    },
+
+    isCurrentFallbackResult() {
+      return this.getAnalysisFallbackUsed(this.currentAnalysis)
+    },
+
+    getCurrentFailureReason() {
+      return this.getAnalysisFailureReason(this.currentAnalysis)
+    },
+
+    getCurrentResultStage() {
+      return this.getAnalysisResultStage(this.currentAnalysis)
+    },
+
     getResultSourceLabel(source) {
       if (source === 'real') return '真实分析结果'
       if (source === 'fallback') return '回退模拟结果'
       return '未知结果来源'
+    },
+
+    getResultStageLabel(stage) {
+      if (stage === 'completed') return '真实分析完成'
+      if (stage === 'fallback_completed') return '已回退并完成'
+      return stage || '--'
     },
 
     getResultSourceTagType(source) {

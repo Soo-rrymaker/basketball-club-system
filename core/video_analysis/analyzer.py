@@ -241,6 +241,12 @@ class BasketballAnalyzer:
             
             # 获取所有轨迹
             self.all_tracks = self.tracker.get_active_tracks()
+            logger.info(
+                "基础检测完成: detections=%s, tracks=%s, player_tracks=%s",
+                len(self.all_detections),
+                len(self.all_tracks),
+                len(self.tracker.get_player_tracks()) if self.tracker else 0,
+            )
 
             if not self._has_valid_base_results():
                 logger.error("基础检测结果无效，无法生成稳定分析结果")
@@ -254,6 +260,7 @@ class BasketballAnalyzer:
             
             # 计算统计信息
             self._calculate_statistics(fps)
+            logger.info("统计信息生成完成: %s", self.get_runtime_metadata())
 
             if not self._has_valid_analysis_output():
                 logger.error("分析输出为空或无效")
@@ -419,6 +426,7 @@ class BasketballAnalyzer:
         try:
             logger.info("开始识别篮球动作...")
             self.all_actions = self.behavior_recognizer.analyze_tracks(self.tracker, fps) or []
+            logger.info("动作识别完成: action_count=%s", len(self.all_actions))
         except Exception as e:
             logger.warning(f"动作识别失败，保留基础检测结果: {str(e)}")
             self.all_actions = []
@@ -434,6 +442,7 @@ class BasketballAnalyzer:
             self.all_tactics = self.tactic_recognizer.analyze_tracks_and_actions(
                 self.tracker, self.all_actions, fps
             ) or []
+            logger.info("战术识别完成: tactic_count=%s", len(self.all_tactics))
         except Exception as e:
             logger.warning(f"战术识别失败，保留基础检测结果: {str(e)}")
             self.all_tactics = []
@@ -537,6 +546,40 @@ class BasketballAnalyzer:
         }
         
         self.statistics = total_stats
+
+    def get_runtime_metadata(self) -> Dict:
+        """返回任务层可复用的轻量运行元数据。"""
+        detection_stats = self.statistics.get('detection_stats') or {}
+        tracking_stats = self.statistics.get('tracking_stats') or {}
+        action_stats = self.statistics.get('action_stats') or {}
+        tactic_stats = self.statistics.get('tactic_stats') or {}
+
+        return {
+            'video_info': {
+                'frame_count': (self.video_info or {}).get('frame_count', 0),
+                'fps': (self.video_info or {}).get('fps', 0),
+                'duration': (self.video_info or {}).get('duration', 0),
+                'resolution': (self.video_info or {}).get('resolution', ''),
+            },
+            'detection': {
+                'frames_with_detections': len(self.all_detections),
+                'player_detections': detection_stats.get('player_detections', 0),
+                'ball_detections': detection_stats.get('ball_detections', 0),
+            },
+            'tracking': {
+                'total_tracks': tracking_stats.get('total_tracks', 0),
+                'player_tracks': tracking_stats.get('player_tracks', 0),
+                'ball_tracks': tracking_stats.get('ball_tracks', 0),
+                'active_tracks': tracking_stats.get('active_tracks', 0),
+            },
+            'actions': {
+                'total_actions': action_stats.get('total_actions', len(self.all_actions)),
+                'unique_player_count': action_stats.get('unique_player_count', 0),
+            },
+            'tactics': {
+                'total_tactics': tactic_stats.get('total_tactics', len(self.all_tactics)),
+            },
+        }
     
     def _save_analysis_results(self, video_path: str):
         """保存分析结果"""

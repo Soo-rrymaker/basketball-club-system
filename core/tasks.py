@@ -12,18 +12,40 @@ from .video_analysis.result_formatter import format_analysis_result
 
 logger = logging.getLogger(__name__)
 
+
+def _make_json_safe(value):
+    """将调试 metadata 转成可落入 JSONField 的安全结构。"""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {
+            str(key): _make_json_safe(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_make_json_safe(item) for item in value]
+    return str(value)
+
 def analyze_video(video_analysis_id):
     """
     异步分析视频任务
     """
     try:
         video_analysis = VideoAnalysis.objects.get(id=video_analysis_id)
+        processing_started_at = timezone.now()
+        compression_applied = False
+        cloud_upload_succeeded = False
+        fallback_reason = ''
         
         # 更新状态为处理中
         video_analysis.status = 'processing'
         video_analysis.save()
         
-        logger.info(f"开始分析视频: {video_analysis.video_file.name}")
+        logger.info(
+            "开始分析视频: id=%s, file=%s",
+            video_analysis_id,
+            video_analysis.video_file.name,
+        )
         
         # 步骤0: 智能压缩视频
         logger.info("步骤0: 智能压缩视频")
@@ -58,6 +80,7 @@ def analyze_video(video_analysis_id):
                 logger.info(f"视频压缩成功: {compression_result['message']}")
                 # 使用压缩后的视频进行分析
                 video_path = compression_result['output_path']
+                compression_applied = True
             else:
                 logger.warning(f"视频压缩失败，使用原始视频: {compression_result.get('error', '未知错误')}")
                 
@@ -69,6 +92,7 @@ def analyze_video(video_analysis_id):
         try:
             upload_result = cloud_storage_service.upload_video(video_path, video_analysis_id)
             logger.info(f"云存储上传成功: {upload_result}")
+            cloud_upload_succeeded = True
         except Exception as e:
             logger.warning(f"云存储上传失败，继续本地处理: {str(e)}")
         
@@ -93,6 +117,11 @@ def analyze_video(video_analysis_id):
                 # 获取实际的分析结果
                 results = analyzer.get_analysis_results()
                 analysis_video_info = results.get('video_info') or {}
+                analyzer_runtime_metadata = (
+                    analyzer.get_runtime_metadata()
+                    if hasattr(analyzer, 'get_runtime_metadata')
+                    else {}
+                )
                 
                 # 转换为系统需要的格式
                 analysis_result = _generate_analysis_result(results, video_analysis)
@@ -103,6 +132,15 @@ def analyze_video(video_analysis_id):
                     source='real',
                     fallback_used=False,
                     completed_at=timezone.now(),
+                    processing_started_at=processing_started_at,
+                    stage='completed',
+                    pipeline_metadata={
+                        'video_analysis_id': video_analysis_id,
+                        'compression_applied': compression_applied,
+                        'cloud_upload_succeeded': cloud_upload_succeeded,
+                        'video_path_changed': video_path != video_analysis.video_file.path,
+                    },
+                    analyzer_metadata=analyzer_runtime_metadata,
                 )
                 
                 # 更新状态为完成
@@ -121,12 +159,18 @@ def analyze_video(video_analysis_id):
                 video_analysis.detection_results = analysis_result
                 video_analysis.analysis_result = analysis_result  # 同时保存到两个字段
                 
-                logger.info("视频分析成功完成")
+                logger.info(
+                    "视频分析成功完成: id=%s, players=%s, actions=%s",
+                    video_analysis_id,
+                    analysis_result.get('player_count', 0),
+                    analysis_result.get('action_count', 0),
+                )
             else:
                 logger.error("视频分析失败")
                 raise Exception("视频分析失败")
                 
         except Exception as e:
+            fallback_reason = str(e)
             logger.error(f"视频分析过程中发生错误: {str(e)}")
             # 如果实际分析失败，回退到模拟分析
             logger.warning("回退到模拟分析")
@@ -141,12 +185,26 @@ def analyze_video(video_analysis_id):
                 fallback_used=True,
                 failure_reason=str(e),
                 completed_at=video_analysis.completed_at,
+                processing_started_at=processing_started_at,
+                stage='fallback_completed',
+                pipeline_metadata={
+                    'video_analysis_id': video_analysis_id,
+                    'compression_applied': compression_applied,
+                    'cloud_upload_succeeded': cloud_upload_succeeded,
+                    'video_path_changed': video_path != video_analysis.video_file.path,
+                },
             )
             video_analysis.detection_results = simulated_result
             video_analysis.analysis_result = simulated_result
         
         video_analysis.save()
-        logger.info(f"视频分析完成: {video_analysis.video_file.name}")
+        logger.info(
+            "视频分析完成: id=%s, source=%s, fallback=%s, reason=%s",
+            video_analysis_id,
+            video_analysis.detection_results.get('source', ''),
+            video_analysis.detection_results.get('fallback_used', False),
+            fallback_reason,
+        )
         
         return True
         
@@ -186,21 +244,34 @@ def _attach_result_metadata(
     fallback_used,
     completed_at,
     failure_reason=None,
+    processing_started_at=None,
+    stage='completed',
+    pipeline_metadata=None,
+    analyzer_metadata=None,
 ):
     """为分析结果补充统一的来源与调试元数据。"""
     if not isinstance(result, dict):
         return result
-
+ 
     completed_at_value = completed_at.isoformat() if completed_at else None
+    processing_started_at_value = (
+        processing_started_at.isoformat() if processing_started_at else None
+    )
     metadata = {
         'source': source,
         'fallback_used': fallback_used,
+        'stage': stage,
+        'processing_started_at': processing_started_at_value,
         'completed_at': completed_at_value,
         'failure_reason': failure_reason or '',
+        'pipeline': _make_json_safe(pipeline_metadata or {}),
+        'analyzer': _make_json_safe(analyzer_metadata or {}),
     }
-
+ 
     result['source'] = source
     result['fallback_used'] = fallback_used
+    result['stage'] = stage
+    result['processing_started_at'] = processing_started_at_value
     result['completed_at'] = completed_at_value
     result['failure_reason'] = failure_reason or ''
     result['metadata'] = metadata
