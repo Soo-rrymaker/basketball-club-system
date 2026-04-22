@@ -90,6 +90,7 @@ class BasketballAnalyzer:
         # 分析状态
         self.is_analyzed = False
         self.analysis_progress = 0.0
+        self.runtime_issues = []
         
     def _update_config(self, config: Dict):
         """更新配置"""
@@ -409,6 +410,7 @@ class BasketballAnalyzer:
         self.statistics.clear()
         self.is_analyzed = False
         self.analysis_progress = 0.0
+        self.runtime_issues.clear()
         
         if self.tracker:
             self.tracker.reset()
@@ -429,6 +431,13 @@ class BasketballAnalyzer:
             logger.info("动作识别完成: action_count=%s", len(self.all_actions))
         except Exception as e:
             logger.warning(f"动作识别失败，保留基础检测结果: {str(e)}")
+            self.runtime_issues.append(
+                {
+                    'stage': 'behavior_recognition',
+                    'severity': 'warning',
+                    'message': str(e),
+                }
+            )
             self.all_actions = []
 
     def _run_tactic_recognition(self, fps: float):
@@ -445,6 +454,13 @@ class BasketballAnalyzer:
             logger.info("战术识别完成: tactic_count=%s", len(self.all_tactics))
         except Exception as e:
             logger.warning(f"战术识别失败，保留基础检测结果: {str(e)}")
+            self.runtime_issues.append(
+                {
+                    'stage': 'tactic_recognition',
+                    'severity': 'warning',
+                    'message': str(e),
+                }
+            )
             self.all_tactics = []
 
     def _has_valid_base_results(self) -> bool:
@@ -578,6 +594,17 @@ class BasketballAnalyzer:
             },
             'tactics': {
                 'total_tactics': tactic_stats.get('total_tactics', len(self.all_tactics)),
+            },
+            'issues': list(self.runtime_issues),
+            'degradation': {
+                'behavior_recognition_failed': any(
+                    issue.get('stage') == 'behavior_recognition'
+                    for issue in self.runtime_issues
+                ),
+                'tactic_recognition_failed': any(
+                    issue.get('stage') == 'tactic_recognition'
+                    for issue in self.runtime_issues
+                ),
             },
         }
     

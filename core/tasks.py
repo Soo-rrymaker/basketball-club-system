@@ -97,6 +97,8 @@ def analyze_video(video_analysis_id):
             logger.warning(f"云存储上传失败，继续本地处理: {str(e)}")
         
         # 使用实际的视频分析算法
+        analyzer_runtime_metadata = {}
+        analyzer = None
         try:
             # 导入视频分析模块
             from .video_analysis.analyzer import BasketballAnalyzer
@@ -171,6 +173,11 @@ def analyze_video(video_analysis_id):
                 
         except Exception as e:
             fallback_reason = str(e)
+            if analyzer and hasattr(analyzer, 'get_runtime_metadata'):
+                try:
+                    analyzer_runtime_metadata = analyzer.get_runtime_metadata() or analyzer_runtime_metadata
+                except Exception as metadata_error:
+                    logger.warning("获取分析器运行元数据失败: %s", metadata_error)
             logger.error(f"视频分析过程中发生错误: {str(e)}")
             # 如果实际分析失败，回退到模拟分析
             logger.warning("回退到模拟分析")
@@ -192,7 +199,9 @@ def analyze_video(video_analysis_id):
                     'compression_applied': compression_applied,
                     'cloud_upload_succeeded': cloud_upload_succeeded,
                     'video_path_changed': video_path != video_analysis.video_file.path,
+                    'fallback_trigger': 'real_analysis_exception_or_invalid_result',
                 },
+                analyzer_metadata=analyzer_runtime_metadata,
             )
             video_analysis.detection_results = simulated_result
             video_analysis.analysis_result = simulated_result

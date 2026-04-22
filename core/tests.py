@@ -459,6 +459,8 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
         self.assertEqual(runtime_metadata["tracking"]["player_tracks"], 1)
         self.assertEqual(runtime_metadata["actions"]["total_actions"], 1)
         self.assertEqual(runtime_metadata["tactics"]["total_tactics"], 0)
+        self.assertEqual(runtime_metadata["issues"], [])
+        self.assertFalse(runtime_metadata["degradation"]["behavior_recognition_failed"])
 
     def test_analyze_video_keeps_base_results_when_action_and_tactic_recognition_fail(self):
         analyzer = BasketballAnalyzer()
@@ -550,6 +552,10 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
         self.assertEqual(analyzer.all_actions, [])
         self.assertEqual(analyzer.all_tactics, [])
         self.assertTrue(analyzer.is_analyzed)
+        runtime_metadata = analyzer.get_runtime_metadata()
+        self.assertTrue(runtime_metadata["degradation"]["behavior_recognition_failed"])
+        self.assertTrue(runtime_metadata["degradation"]["tactic_recognition_failed"])
+        self.assertEqual(len(runtime_metadata["issues"]), 2)
 
 
 @override_settings(MEDIA_ROOT=tempfile.gettempdir())
@@ -698,6 +704,11 @@ class AnalyzeVideoTaskTests(TestCase):
         upload_video.return_value = {"url": "https://example.com/video.mp4"}
         analyzer = analyzer_cls.return_value
         analyzer.analyze_video.side_effect = RuntimeError("mock analyzer failure")
+        analyzer.get_runtime_metadata.return_value = {
+            "tracking": {"player_tracks": 1},
+            "issues": [{"stage": "behavior_recognition", "message": "mock analyzer failure"}],
+            "degradation": {"behavior_recognition_failed": True, "tactic_recognition_failed": False},
+        }
         generate_simulated_result.return_value = {
             "player_count": 3,
             "action_count": 0,
@@ -723,6 +734,13 @@ class AnalyzeVideoTaskTests(TestCase):
         self.assertEqual(
             self.video_analysis.detection_results["metadata"]["pipeline"]["video_analysis_id"],
             self.video_analysis.id,
+        )
+        self.assertEqual(
+            self.video_analysis.detection_results["metadata"]["pipeline"]["fallback_trigger"],
+            "real_analysis_exception_or_invalid_result",
+        )
+        self.assertTrue(
+            self.video_analysis.detection_results["metadata"]["analyzer"]["degradation"]["behavior_recognition_failed"]
         )
         self.assertEqual(
             self.video_analysis.analysis_result["analysis_summary"]["key_insights"],
@@ -755,6 +773,11 @@ class AnalyzeVideoTaskTests(TestCase):
 
         analyzer = analyzer_cls.return_value
         analyzer.analyze_video.return_value = True
+        analyzer.get_runtime_metadata.return_value = {
+            "tracking": {"player_tracks": 0},
+            "issues": [{"stage": "result_validation", "message": "empty result"}],
+            "degradation": {"behavior_recognition_failed": False, "tactic_recognition_failed": False},
+        }
         analyzer.get_analysis_results.return_value = {
             "video_info": {
                 "duration": 66.0,
@@ -785,4 +808,8 @@ class AnalyzeVideoTaskTests(TestCase):
         self.assertEqual(
             self.video_analysis.detection_results["metadata"]["pipeline"]["video_analysis_id"],
             self.video_analysis.id,
+        )
+        self.assertEqual(
+            self.video_analysis.detection_results["metadata"]["pipeline"]["fallback_trigger"],
+            "real_analysis_exception_or_invalid_result",
         )
