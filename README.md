@@ -154,6 +154,7 @@ start_d_project.bat
 - [Git 开发规范](D:/projects/basketball-club-system/docs/development/git-workflow.md)
 - [视频分析模块开发与演示说明](D:/projects/basketball-club-system/docs/development/video-analysis-guide.md)
 - [项目阶段性迭代记录](D:/projects/basketball-club-system/docs/development/iteration-log.md)
+- [项目答辩与展示说明](D:/projects/basketball-club-system/docs/development/presentation-notes.md)
 - [视频分析结果字段协议](D:/projects/basketball-club-system/docs/design/video_analysis/result_schema.md)
 - [视频分析模块职责边界](D:/projects/basketball-club-system/docs/design/video_analysis/module_boundaries.md)
 - [最小真实视频分析闭环设计](D:/projects/basketball-club-system/docs/design/video_analysis/minimum_pipeline_plan.md)
