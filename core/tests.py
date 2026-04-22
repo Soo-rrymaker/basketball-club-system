@@ -451,6 +451,10 @@ class AnalyzeVideoTaskTests(TestCase):
         self.assertIsNotNone(self.video_analysis.completed_at)
         self.assertEqual(self.video_analysis.detection_results["player_count"], 2)
         self.assertEqual(self.video_analysis.analysis_result["action_count"], 2)
+        self.assertEqual(self.video_analysis.detection_results["source"], "real")
+        self.assertFalse(self.video_analysis.detection_results["fallback_used"])
+        self.assertEqual(self.video_analysis.detection_results["failure_reason"], "")
+        self.assertIn("metadata", self.video_analysis.detection_results)
 
     @patch("core.tasks._generate_simulated_result")
     @patch("core.tasks.cloud_storage_service.upload_video")
@@ -495,6 +499,9 @@ class AnalyzeVideoTaskTests(TestCase):
         self.assertEqual(self.video_analysis.resolution, "854x480")
         self.assertIsNotNone(self.video_analysis.completed_at)
         self.assertEqual(self.video_analysis.detection_results["player_count"], 3)
+        self.assertEqual(self.video_analysis.detection_results["source"], "fallback")
+        self.assertTrue(self.video_analysis.detection_results["fallback_used"])
+        self.assertIn("mock analyzer failure", self.video_analysis.detection_results["failure_reason"])
         self.assertEqual(
             self.video_analysis.analysis_result["analysis_summary"]["key_insights"],
             ["fallback"],

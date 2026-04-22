@@ -96,6 +96,12 @@ def analyze_video(video_analysis_id):
                 
                 # 转换为系统需要的格式
                 analysis_result = _generate_analysis_result(results, video_analysis)
+                analysis_result = _attach_result_metadata(
+                    analysis_result,
+                    source='real',
+                    fallback_used=False,
+                    completed_at=timezone.now(),
+                )
                 
                 # 更新状态为完成
                 video_analysis.status = 'completed'
@@ -127,6 +133,13 @@ def analyze_video(video_analysis_id):
             video_analysis.resolution = video_info.get('resolution') or video_analysis.resolution
             video_analysis.completed_at = timezone.now()
             simulated_result = _generate_simulated_result(video_analysis)
+            simulated_result = _attach_result_metadata(
+                simulated_result,
+                source='fallback',
+                fallback_used=True,
+                failure_reason=str(e),
+                completed_at=video_analysis.completed_at,
+            )
             video_analysis.detection_results = simulated_result
             video_analysis.analysis_result = simulated_result
         
@@ -163,6 +176,33 @@ def _generate_analysis_result(analysis_results, video_analysis):
     except Exception as e:
         logger.error(f"结果适配失败: {str(e)}")
         return _generate_simulated_result(video_analysis)
+
+
+def _attach_result_metadata(
+    result,
+    source,
+    fallback_used,
+    completed_at,
+    failure_reason=None,
+):
+    """为分析结果补充统一的来源与调试元数据。"""
+    if not isinstance(result, dict):
+        return result
+
+    completed_at_value = completed_at.isoformat() if completed_at else None
+    metadata = {
+        'source': source,
+        'fallback_used': fallback_used,
+        'completed_at': completed_at_value,
+        'failure_reason': failure_reason or '',
+    }
+
+    result['source'] = source
+    result['fallback_used'] = fallback_used
+    result['completed_at'] = completed_at_value
+    result['failure_reason'] = failure_reason or ''
+    result['metadata'] = metadata
+    return result
 
 def _generate_simulated_result(video_analysis):
     """
