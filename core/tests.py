@@ -176,6 +176,62 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertEqual(result["actions_recognized"]["shooting"], 1)
         self.assertGreater(result["accuracy"], 0.8)
 
+    def test_format_analysis_result_ignores_invalid_track_entries(self):
+        analysis_results = {
+            "tracks": [
+                {
+                    "track_id": 11,
+                    "player_name": "Player 11",
+                    "team": "team_a",
+                    "points": 14,
+                    "rebounds": 5,
+                    "assists": 6,
+                    "field_goal_made": 6,
+                    "field_goal_attempted": 11,
+                },
+                None,
+                "bad-track",
+                123,
+            ],
+            "actions": [],
+        }
+
+        result = format_analysis_result(analysis_results)
+
+        self.assertEqual(result["player_count"], 1)
+        self.assertEqual(len(result["player_stats"]), 1)
+        self.assertEqual(result["player_stats"][0]["player_name"], "Player 11")
+        self.assertEqual(result["team_stats"]["team_a"]["points"], 14)
+        self.assertEqual(result["team_stats"]["team_b"]["points"], 0)
+
+    def test_format_analysis_result_accepts_dict_statistics_summary(self):
+        analysis_results = {
+            "statistics": {
+                "player_summaries": {
+                    "track_id": 21,
+                    "player_name": "Player 21",
+                    "team": "team_b",
+                    "points": 9,
+                    "rebounds": 4,
+                    "assists": 3,
+                    "field_goal_made": 4,
+                    "field_goal_attempted": 8,
+                },
+                "action_stats": {
+                    "total_actions": 1,
+                    "action_counts": {"shoot": 1},
+                },
+            }
+        }
+
+        result = format_analysis_result(analysis_results)
+
+        self.assertEqual(result["player_count"], 1)
+        self.assertEqual(result["action_count"], 1)
+        self.assertEqual(result["player_stats"][0]["player_name"], "Player 21")
+        self.assertEqual(result["player_stats"][0]["team"], "team_b")
+        self.assertEqual(result["actions_recognized"]["shooting"], 1)
+
     def test_format_analysis_result_generates_basketball_specific_summary(self):
         analysis_results = {
             "tracks": [
@@ -400,6 +456,97 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
         self.assertGreater(analyzer.statistics["tracking_stats"]["average_latest_confidence"], 0)
         self.assertAlmostEqual(analyzer.statistics["action_stats"]["average_confidence"], 0.82)
 
+    def test_analyze_video_keeps_base_results_when_action_and_tactic_recognition_fail(self):
+        analyzer = BasketballAnalyzer()
+        frame = object()
+        player_detection = Detection((100, 100, 150, 220), 0.94, 0, "person", frame_index=0)
+        player_track = Track(
+            track_id=5,
+            class_id=0,
+            class_name="person",
+            detections=[player_detection],
+            start_frame=0,
+            end_frame=0,
+        )
+
+        analyzer.video_processor = type(
+            "VideoProcessorStub",
+            (),
+            {
+                "video_path": "",
+                "open": lambda self: True,
+                "close": lambda self: None,
+                "get_video_info": lambda self: {
+                    "width": 1280,
+                    "height": 720,
+                    "fps": 30.0,
+                    "duration": 1.0,
+                    "frame_count": 1,
+                    "resolution": "1280x720",
+                },
+                "get_frame": lambda self: frame if not hasattr(self, "_used") and not setattr(self, "_used", True) else None,
+            },
+        )()
+        analyzer.detector = type(
+            "DetectorStub",
+            (),
+            {
+                "load_model": lambda self: True,
+                "detect_batch": lambda self, frames, start_frame=0, fps=30.0: {0: [player_detection]},
+                "filter_detections": lambda self, detections: detections,
+                "get_detection_statistics": lambda self, all_detections: {
+                    "total_frames": len(all_detections),
+                    "player_detections": 1,
+                    "ball_detections": 0,
+                },
+            },
+        )()
+        analyzer.tracker = type(
+            "TrackerStub",
+            (),
+            {
+                "update": lambda self, detections: [player_track],
+                "get_active_tracks": lambda self: [player_track],
+                "get_player_tracks": lambda self: [player_track],
+                "get_ball_tracks": lambda self: [],
+                "get_track_statistics": lambda self: {
+                    "total_tracks": 1,
+                    "active_tracks": 1,
+                    "player_tracks": 1,
+                    "ball_tracks": 0,
+                    "frame_count": 1,
+                },
+                "reset": lambda self: None,
+            },
+        )()
+        analyzer.behavior_recognizer = type(
+            "BehaviorStub",
+            (),
+            {
+                "analyze_tracks": lambda self, tracker, fps: (_ for _ in ()).throw(RuntimeError("behavior fail")),
+                "get_action_statistics": lambda self: {"total_actions": 0, "action_counts": {}},
+                "clear_actions": lambda self: None,
+            },
+        )()
+        analyzer.tactic_recognizer = type(
+            "TacticStub",
+            (),
+            {
+                "analyze_tracks_and_actions": lambda self, tracker, actions, fps: (_ for _ in ()).throw(RuntimeError("tactic fail")),
+                "clear_tactics": lambda self: None,
+            },
+        )()
+        analyzer.visualizer = object()
+        analyzer.config["analysis"]["save_results"] = False
+
+        success = analyzer.analyze_video("fake.mp4")
+
+        self.assertTrue(success)
+        self.assertEqual(len(analyzer.all_tracks), 1)
+        self.assertEqual(analyzer.all_actions, [])
+        self.assertEqual(analyzer.all_tactics, [])
+        self.assertTrue(analyzer.is_analyzed)
+
 
 @override_settings(MEDIA_ROOT=tempfile.gettempdir())
 class AnalyzeVideoTaskTests(TestCase):
@@ -565,3 +712,56 @@ class AnalyzeVideoTaskTests(TestCase):
             self.video_analysis.analysis_result["analysis_summary"]["key_insights"],
             ["fallback"],
         )
+
+    @patch("core.tasks._generate_simulated_result")
+    @patch("core.tasks.cloud_storage_service.upload_video")
+    @patch("core.video_compression.video_compression_service.compress_video")
+    @patch("core.video_compression.video_compression_service.get_video_info")
+    @patch("core.video_analysis.analyzer.BasketballAnalyzer")
+    def test_analyze_video_falls_back_when_real_result_is_empty(
+        self,
+        analyzer_cls,
+        get_video_info,
+        compress_video,
+        upload_video,
+        generate_simulated_result,
+    ):
+        get_video_info.return_value = {
+            "duration": 66.0,
+            "resolution": "1280x720",
+            "file_size_mb": 8,
+        }
+        compress_video.return_value = {
+            "success": False,
+            "error": "skip compression in tests",
+        }
+        upload_video.return_value = {"url": "https://example.com/video.mp4"}
+
+        analyzer = analyzer_cls.return_value
+        analyzer.analyze_video.return_value = True
+        analyzer.get_analysis_results.return_value = {
+            "video_info": {
+                "duration": 66.0,
+                "frame_count": 1200,
+                "resolution": "1280x720",
+            },
+            "statistics": {},
+            "tracks": [],
+            "actions": [],
+        }
+        generate_simulated_result.return_value = {
+            "player_count": 3,
+            "action_count": 0,
+            "accuracy": 0.0,
+            "player_stats": [],
+            "team_stats": {"team_a": {}, "team_b": {}},
+            "analysis_summary": {"key_insights": ["fallback"], "recommendations": []},
+        }
+
+        success = analyze_video(self.video_analysis.id)
+
+        self.assertTrue(success)
+        self.video_analysis.refresh_from_db()
+        self.assertEqual(self.video_analysis.detection_results["source"], "fallback")
+        self.assertTrue(self.video_analysis.detection_results["fallback_used"])
+        self.assertIn("真实分析结果为空或无效", self.video_analysis.detection_results["failure_reason"])

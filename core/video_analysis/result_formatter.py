@@ -66,11 +66,13 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     video_info = analysis_results.get("video_info") or {}
     statistics = analysis_results.get("statistics") or {}
     action_stats = statistics.get("action_stats") or {}
-    tracks = analysis_results.get("tracks") or statistics.get("player_summaries") or []
+    tracks = _coerce_dict_list(
+        analysis_results.get("tracks") or statistics.get("player_summaries") or []
+    )
     actions = analysis_results.get("actions") or []
 
-    player_stats = format_player_stats(tracks)
-    team_stats = format_team_stats(player_stats)
+    player_stats = _normalize_player_stats(format_player_stats(tracks))
+    team_stats = _normalize_team_stats(format_team_stats(player_stats))
     actions_recognized = format_action_summary(actions or action_stats.get("action_counts") or {})
     analysis_summary = format_analysis_summary(
         player_stats=player_stats,
@@ -136,6 +138,8 @@ def format_player_stats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     player_stats: List[Dict[str, Any]] = []
 
     for index, track in enumerate(tracks[:10]):
+        if not isinstance(track, dict):
+            continue
         player_number = _safe_int(track.get("track_id") or track.get("id") or index + 1)
         field_goal_made = _safe_int(track.get("field_goal_made"))
         field_goal_attempted = _safe_int(track.get("field_goal_attempted"))
@@ -456,9 +460,11 @@ def estimate_accuracy(
     if player_count <= 0:
         return 0.0
 
-    tracks = analysis_results.get("tracks") or []
-    actions = analysis_results.get("actions") or []
     statistics = analysis_results.get("statistics") or {}
+    tracks = _coerce_dict_list(
+        analysis_results.get("tracks") or statistics.get("player_summaries") or []
+    )
+    actions = analysis_results.get("actions") or []
     tracking_stats = statistics.get("tracking_stats") or {}
 
     latest_confidences = [
@@ -526,6 +532,66 @@ def _build_empty_team_stats() -> Dict[str, Any]:
         "steals": 0,
         "blocks": 0,
     }
+
+
+def _coerce_dict_list(items: Any) -> List[Dict[str, Any]]:
+    if isinstance(items, dict):
+        return [items]
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _normalize_player_stats(player_stats: Any) -> List[Dict[str, Any]]:
+    if not isinstance(player_stats, list):
+        return []
+
+    normalized: List[Dict[str, Any]] = []
+    for item in player_stats:
+        if not isinstance(item, dict):
+            continue
+        normalized.append(
+            {
+                "player_number": _safe_int(item.get("player_number")),
+                "player_name": item.get("player_name") or "",
+                "team": item.get("team") if item.get("team") in {"team_a", "team_b"} else "team_a",
+                "points": _safe_int(item.get("points")),
+                "rebounds": _safe_int(item.get("rebounds")),
+                "assists": _safe_int(item.get("assists")),
+                "steals": _safe_int(item.get("steals")),
+                "blocks": _safe_int(item.get("blocks")),
+                "field_goal_made": _safe_int(item.get("field_goal_made")),
+                "field_goal_attempted": _safe_int(item.get("field_goal_attempted")),
+                "three_point_made": _safe_int(item.get("three_point_made")),
+                "three_point_attempted": _safe_int(item.get("three_point_attempted")),
+                "free_throw_made": _safe_int(item.get("free_throw_made")),
+                "free_throw_attempted": _safe_int(item.get("free_throw_attempted")),
+                "field_goal_percentage": _safe_float(item.get("field_goal_percentage")),
+            }
+        )
+
+    return normalized
+
+
+def _normalize_team_stats(team_stats: Any) -> Dict[str, Dict[str, Any]]:
+    normalized = {
+        "team_a": _build_empty_team_stats(),
+        "team_b": _build_empty_team_stats(),
+    }
+    if not isinstance(team_stats, dict):
+        return normalized
+
+    for team_key in ("team_a", "team_b"):
+        source = team_stats.get(team_key)
+        if not isinstance(source, dict):
+            continue
+
+        target = normalized[team_key]
+        for key in target.keys():
+            value = source.get(key)
+            target[key] = _safe_float(value) if "percentage" in key else _safe_int(value)
+
+    return normalized
 
 
 def _determine_team_from_track(track: Dict[str, Any], index: int) -> str:

@@ -96,6 +96,8 @@ def analyze_video(video_analysis_id):
                 
                 # 转换为系统需要的格式
                 analysis_result = _generate_analysis_result(results, video_analysis)
+                if not _is_valid_analysis_result(analysis_result):
+                    raise ValueError("真实分析结果为空或无效，已切换到回退结果")
                 analysis_result = _attach_result_metadata(
                     analysis_result,
                     source='real',
@@ -203,6 +205,26 @@ def _attach_result_metadata(
     result['failure_reason'] = failure_reason or ''
     result['metadata'] = metadata
     return result
+
+
+def _is_valid_analysis_result(result):
+    """判断格式化后的真实分析结果是否有效。"""
+    if not isinstance(result, dict):
+        return False
+
+    player_count = int(result.get('player_count') or 0)
+    action_count = int(result.get('action_count') or 0)
+    player_stats = result.get('player_stats') or []
+    team_stats = result.get('team_stats') or {}
+    team_a = team_stats.get('team_a') or {}
+    team_b = team_stats.get('team_b') or {}
+
+    has_team_totals = any(
+        int(team_a.get(key) or 0) > 0 or int(team_b.get(key) or 0) > 0
+        for key in ['points', 'rebounds', 'assists', 'steals', 'blocks']
+    )
+
+    return bool(player_count > 0 or action_count > 0 or player_stats or has_team_totals)
 
 def _generate_simulated_result(video_analysis):
     """

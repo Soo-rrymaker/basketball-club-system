@@ -241,21 +241,23 @@ class BasketballAnalyzer:
             
             # 获取所有轨迹
             self.all_tracks = self.tracker.get_active_tracks()
-            
+
+            if not self._has_valid_base_results():
+                logger.error("基础检测结果无效，无法生成稳定分析结果")
+                return False
+
             # 识别篮球动作
-            logger.info("开始识别篮球动作...")
-            self.all_actions = self.behavior_recognizer.analyze_tracks(
-                self.tracker, fps
-            )
+            self._run_behavior_recognition(fps)
             
             # 识别篮球战术
-            logger.info("开始识别篮球战术...")
-            self.all_tactics = self.tactic_recognizer.analyze_tracks_and_actions(
-                self.tracker, self.all_actions, fps
-            )
+            self._run_tactic_recognition(fps)
             
             # 计算统计信息
             self._calculate_statistics(fps)
+
+            if not self._has_valid_analysis_output():
+                logger.error("分析输出为空或无效")
+                return False
             
             # 标记分析完成
             self.is_analyzed = True
@@ -407,6 +409,64 @@ class BasketballAnalyzer:
             self.behavior_recognizer.clear_actions()
         if self.tactic_recognizer:
             self.tactic_recognizer.clear_tactics()
+
+    def _run_behavior_recognition(self, fps: float):
+        """安全执行动作识别，失败时保留基础检测结果。"""
+        self.all_actions = []
+        if not self.behavior_recognizer:
+            return
+
+        try:
+            logger.info("开始识别篮球动作...")
+            self.all_actions = self.behavior_recognizer.analyze_tracks(self.tracker, fps) or []
+        except Exception as e:
+            logger.warning(f"动作识别失败，保留基础检测结果: {str(e)}")
+            self.all_actions = []
+
+    def _run_tactic_recognition(self, fps: float):
+        """安全执行战术识别，失败时不影响基础统计。"""
+        self.all_tactics = []
+        if not self.tactic_recognizer:
+            return
+
+        try:
+            logger.info("开始识别篮球战术...")
+            self.all_tactics = self.tactic_recognizer.analyze_tracks_and_actions(
+                self.tracker, self.all_actions, fps
+            ) or []
+        except Exception as e:
+            logger.warning(f"战术识别失败，保留基础检测结果: {str(e)}")
+            self.all_tactics = []
+
+    def _has_valid_base_results(self) -> bool:
+        """判断基础检测和跟踪结果是否足以进入结果格式化阶段。"""
+        if not self.video_info:
+            return False
+        if not self.all_detections:
+            return False
+
+        player_tracks = self.tracker.get_player_tracks() if self.tracker else []
+        if player_tracks:
+            return True
+
+        detection_stats = self.detector.get_detection_statistics(self.all_detections)
+        return detection_stats.get('player_detections', 0) > 0
+
+    def _has_valid_analysis_output(self) -> bool:
+        """判断当前分析输出是否可用于主流程落库。"""
+        if not self.statistics:
+            return False
+
+        player_tracks = self.tracker.get_player_tracks() if self.tracker else []
+        if player_tracks:
+            return True
+
+        player_summaries = self.statistics.get('player_summaries') or []
+        if player_summaries:
+            return True
+
+        tracking_stats = self.statistics.get('tracking_stats') or {}
+        return tracking_stats.get('player_tracks', 0) > 0
     
     def _calculate_statistics(self, fps: float):
         """计算统计信息"""
