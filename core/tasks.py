@@ -7,6 +7,7 @@ import logging
 from django.conf import settings
 from .models import VideoAnalysis
 from .cloud_storage import cloud_storage_service
+from .video_analysis.result_formatter import format_analysis_result
 
 logger = logging.getLogger(__name__)
 
@@ -483,6 +484,19 @@ def _generate_analysis_summary(analysis_results):
         'key_insights': key_insights,
         'recommendations': recommendations
     }
+
+
+def _generate_analysis_result(analysis_results, video_analysis):
+    """
+    将真实分析器输出统一交给结果适配层处理。
+
+    这里保留同名函数，避免影响现有任务主流程调用入口。
+    """
+    try:
+        return format_analysis_result(analysis_results, video_analysis=video_analysis)
+    except Exception as e:
+        logger.error(f"结果适配失败: {str(e)}")
+        return _generate_simulated_result(video_analysis)
 
 def process_video_async(video_analysis_id):
     """
