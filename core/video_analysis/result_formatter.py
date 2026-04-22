@@ -60,8 +60,8 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     team_stats = format_team_stats(player_stats)
     actions_recognized = format_action_summary(actions or action_stats.get("action_counts") or {})
     analysis_summary = format_analysis_summary(
-        player_count=len(player_stats),
-        action_count=sum(actions_recognized.values()),
+        player_stats=player_stats,
+        team_stats=team_stats,
         actions_recognized=actions_recognized,
     )
 
@@ -230,28 +230,87 @@ def format_action_summary(actions: Any) -> Dict[str, int]:
 
 
 def format_analysis_summary(
-    player_count: int, action_count: int, actions_recognized: Dict[str, int]
+    player_stats: List[Dict[str, Any]],
+    team_stats: Dict[str, Dict[str, Any]],
+    actions_recognized: Dict[str, int],
 ) -> Dict[str, List[str]]:
-    """生成面向当前页面和后续报告的简要摘要。"""
+    """生成更贴近篮球场景的分析摘要。"""
     key_insights: List[str] = []
     recommendations: List[str] = []
+    player_count = len(player_stats)
+    action_count = sum(actions_recognized.values())
 
     if player_count > 0:
         key_insights.append(f"Detected {player_count} players in this video.")
     if action_count > 0:
         key_insights.append(f"Recognized {action_count} basketball actions.")
 
+    if player_stats:
+        top_scorer = max(player_stats, key=lambda item: _safe_int(item.get("points")))
+        top_playmaker = max(player_stats, key=lambda item: _safe_int(item.get("assists")))
+        top_rebounder = max(player_stats, key=lambda item: _safe_int(item.get("rebounds")))
+
+        if _safe_int(top_scorer.get("points")) > 0:
+            key_insights.append(
+                f"{top_scorer.get('player_name', 'A player')} led the scoring with "
+                f"{_safe_int(top_scorer.get('points'))} points."
+            )
+        if _safe_int(top_playmaker.get("assists")) >= 3:
+            key_insights.append(
+                f"{top_playmaker.get('player_name', 'A player')} created offense with "
+                f"{_safe_int(top_playmaker.get('assists'))} assists."
+            )
+        if _safe_int(top_rebounder.get("rebounds")) >= 5:
+            key_insights.append(
+                f"{top_rebounder.get('player_name', 'A player')} was active on the glass with "
+                f"{_safe_int(top_rebounder.get('rebounds'))} rebounds."
+            )
+
+    team_a = team_stats.get("team_a") or _build_empty_team_stats()
+    team_b = team_stats.get("team_b") or _build_empty_team_stats()
+    total_points = _safe_int(team_a.get("points")) + _safe_int(team_b.get("points"))
+    combined_turnovers = _safe_int(team_a.get("turnovers")) + _safe_int(team_b.get("turnovers"))
+    average_fg_pct = (
+        _safe_float(team_a.get("field_goal_percentage")) + _safe_float(team_b.get("field_goal_percentage"))
+    ) / 2
+    average_three_pct = (
+        _safe_float(team_a.get("three_point_percentage")) + _safe_float(team_b.get("three_point_percentage"))
+    ) / 2
+
+    if total_points >= 40:
+        key_insights.append("The clip shows a relatively active offensive sequence.")
+    if average_fg_pct >= 45:
+        key_insights.append("Overall shot efficiency was relatively strong in this segment.")
+    elif average_fg_pct > 0:
+        recommendations.append("Focus on creating cleaner shot opportunities to improve field goal efficiency.")
+
+    if average_three_pct >= 35:
+        key_insights.append("Perimeter shooting contributed positively to the offense.")
+    elif average_three_pct > 0:
+        recommendations.append("Review perimeter shot selection and spacing to raise three-point efficiency.")
+
+    if combined_turnovers >= 12:
+        key_insights.append("Ball control was a pressure point in this segment.")
+        recommendations.append("Reduce turnovers by simplifying first-pass decisions and improving spacing.")
+
     if actions_recognized.get("shooting", 0) > 0:
         key_insights.append("Shooting activity was detected in the match segment.")
         recommendations.append("Review shot selection and finishing decisions.")
     if actions_recognized.get("passing", 0) > 0:
         key_insights.append("Passing sequences were identified.")
+        if actions_recognized.get("passing", 0) >= max(2, actions_recognized.get("shooting", 0)):
+            key_insights.append("Ball movement was an important part of the possession flow.")
         recommendations.append("Check ball movement efficiency and spacing.")
     if actions_recognized.get("dribbling", 0) > 0:
         key_insights.append("Ball-handling actions were frequently present.")
+        if actions_recognized.get("dribbling", 0) > actions_recognized.get("passing", 0):
+            recommendations.append("Balance dribble creation with quicker passing decisions.")
 
     if not recommendations:
         recommendations.append("Collect more stable analysis samples for deeper evaluation.")
+
+    key_insights = _deduplicate_text_items(key_insights)
+    recommendations = _deduplicate_text_items(recommendations)
 
     return {
         "key_insights": key_insights,
@@ -374,3 +433,15 @@ def _calculate_percent(made: int, attempted: int) -> float:
 
 def _to_ratio(percent_value: float) -> float:
     return round(_safe_float(percent_value) / 100, 4)
+
+
+def _deduplicate_text_items(items: List[str]) -> List[str]:
+    seen = set()
+    ordered_items: List[str] = []
+    for item in items:
+        normalized = item.strip()
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        ordered_items.append(normalized)
+    return ordered_items

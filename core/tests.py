@@ -171,6 +171,57 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertEqual(result["actions_recognized"]["shooting"], 1)
         self.assertGreater(result["accuracy"], 0.8)
 
+    def test_format_analysis_result_generates_basketball_specific_summary(self):
+        analysis_results = {
+            "tracks": [
+                {
+                    "track_id": 3,
+                    "player_name": "Player 3",
+                    "team": "team_a",
+                    "points": 18,
+                    "rebounds": 6,
+                    "assists": 4,
+                    "field_goal_made": 7,
+                    "field_goal_attempted": 12,
+                    "three_point_made": 2,
+                    "three_point_attempted": 5,
+                },
+                {
+                    "track_id": 9,
+                    "player_name": "Player 9",
+                    "team": "team_b",
+                    "points": 10,
+                    "rebounds": 8,
+                    "assists": 2,
+                    "field_goal_made": 4,
+                    "field_goal_attempted": 11,
+                    "three_point_made": 1,
+                    "three_point_attempted": 4,
+                },
+            ],
+            "actions": [
+                {"action_type": "shoot"},
+                {"action_type": "shoot"},
+                {"action_type": "pass"},
+                {"action_type": "pass"},
+                {"action_type": "dribble"},
+                {"action_type": "dribble"},
+                {"action_type": "dribble"},
+            ],
+        }
+
+        result = format_analysis_result(analysis_results)
+        key_insights = " ".join(result["analysis_summary"]["key_insights"])
+        recommendations = " ".join(result["analysis_summary"]["recommendations"])
+
+        self.assertIn("Player 3 led the scoring", key_insights)
+        self.assertIn("Player 3 created offense", key_insights)
+        self.assertIn("Player 9 was active on the glass", key_insights)
+        self.assertIn("shot efficiency was relatively strong", key_insights)
+        self.assertIn("shot selection", recommendations)
+        self.assertIn("spacing", recommendations)
+        self.assertIn("Balance dribble creation with quicker passing decisions.", recommendations)
+
 
 class BasketballAnalyzerResultTests(SimpleTestCase):
     def test_get_analysis_results_enriches_player_tracks_and_separates_ball_tracks(self):
