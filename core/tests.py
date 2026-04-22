@@ -219,15 +219,15 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         key_insights = " ".join(result["analysis_summary"]["key_insights"])
         recommendations = " ".join(result["analysis_summary"]["recommendations"])
 
-        self.assertIn("Player 3 led the scoring", key_insights)
-        self.assertIn("Player 3 created offense", key_insights)
-        self.assertIn("Player 9 was active on the glass", key_insights)
-        self.assertIn("shot efficiency was relatively strong", key_insights)
-        self.assertIn("shot selection", recommendations)
-        self.assertIn("spacing", recommendations)
-        self.assertIn("Balance dribble creation with quicker passing decisions.", recommendations)
+        self.assertIn("Player 3是当前片段的主要得分点", key_insights)
+        self.assertIn("Player 3在组织端更活跃", key_insights)
+        self.assertIn("Player 9在篮板保护上表现突出", key_insights)
+        self.assertIn("整体投篮效率较好", key_insights)
+        self.assertIn("出手选择", recommendations)
+        self.assertIn("空间", recommendations)
+        self.assertIn("持球创造与快速出球之间找到更好的平衡", recommendations)
         self.assertTrue(result["team_comparison"]["summary"])
-        self.assertIn("Player 3 was the primary scorer", " ".join(result["player_highlights"]["summary"]))
+        self.assertIn("Player 3是当前片段的主要得分点", " ".join(result["player_highlights"]["summary"]))
         self.assertEqual(result["player_highlights"]["top_rebounder"]["player_name"], "Player 9")
 
 

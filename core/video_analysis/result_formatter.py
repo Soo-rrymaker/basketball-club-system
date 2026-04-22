@@ -258,9 +258,9 @@ def format_analysis_summary(
     action_count = sum(actions_recognized.values())
 
     if player_count > 0:
-        key_insights.append(f"Detected {player_count} players in this video.")
+        key_insights.append(f"本片段共识别到 {player_count} 名球员。")
     if action_count > 0:
-        key_insights.append(f"Recognized {action_count} basketball actions.")
+        key_insights.append(f"本片段共识别到 {action_count} 次篮球动作。")
 
     if player_stats:
         top_scorer = max(player_stats, key=lambda item: _safe_int(item.get("points")))
@@ -269,18 +269,18 @@ def format_analysis_summary(
 
         if _safe_int(top_scorer.get("points")) > 0:
             key_insights.append(
-                f"{top_scorer.get('player_name', 'A player')} led the scoring with "
-                f"{_safe_int(top_scorer.get('points'))} points."
+                f"{top_scorer.get('player_name', '该球员')}是当前片段的主要得分点，得到 "
+                f"{_safe_int(top_scorer.get('points'))} 分。"
             )
         if _safe_int(top_playmaker.get("assists")) >= 3:
             key_insights.append(
-                f"{top_playmaker.get('player_name', 'A player')} created offense with "
-                f"{_safe_int(top_playmaker.get('assists'))} assists."
+                f"{top_playmaker.get('player_name', '该球员')}在组织端更活跃，贡献 "
+                f"{_safe_int(top_playmaker.get('assists'))} 次助攻。"
             )
         if _safe_int(top_rebounder.get("rebounds")) >= 5:
             key_insights.append(
-                f"{top_rebounder.get('player_name', 'A player')} was active on the glass with "
-                f"{_safe_int(top_rebounder.get('rebounds'))} rebounds."
+                f"{top_rebounder.get('player_name', '该球员')}在篮板保护上表现突出，拿到 "
+                f"{_safe_int(top_rebounder.get('rebounds'))} 个篮板。"
             )
 
     team_a = team_stats.get("team_a") or _build_empty_team_stats()
@@ -295,36 +295,36 @@ def format_analysis_summary(
     ) / 2
 
     if total_points >= 40:
-        key_insights.append("The clip shows a relatively active offensive sequence.")
+        key_insights.append("当前片段整体进攻活跃度较高。")
     if average_fg_pct >= 45:
-        key_insights.append("Overall shot efficiency was relatively strong in this segment.")
+        key_insights.append("当前片段整体投篮效率较好。")
     elif average_fg_pct > 0:
-        recommendations.append("Focus on creating cleaner shot opportunities to improve field goal efficiency.")
+        recommendations.append("建议通过创造更清晰的出手机会来提升整体投篮效率。")
 
     if average_three_pct >= 35:
-        key_insights.append("Perimeter shooting contributed positively to the offense.")
+        key_insights.append("外线投射对当前片段进攻形成了正向贡献。")
     elif average_three_pct > 0:
-        recommendations.append("Review perimeter shot selection and spacing to raise three-point efficiency.")
+        recommendations.append("建议优化外线出手选择和空间站位，提升三分效率。")
 
     if combined_turnovers >= 12:
-        key_insights.append("Ball control was a pressure point in this segment.")
-        recommendations.append("Reduce turnovers by simplifying first-pass decisions and improving spacing.")
+        key_insights.append("当前片段的控球稳定性存在一定压力。")
+        recommendations.append("建议通过简化第一传决策和优化空间分布来减少失误。")
 
     if actions_recognized.get("shooting", 0) > 0:
-        key_insights.append("Shooting activity was detected in the match segment.")
-        recommendations.append("Review shot selection and finishing decisions.")
+        key_insights.append("片段中存在较明确的投篮行为。")
+        recommendations.append("建议结合回放进一步评估出手选择和终结质量。")
     if actions_recognized.get("passing", 0) > 0:
-        key_insights.append("Passing sequences were identified.")
+        key_insights.append("片段中识别到较明显的传球配合。")
         if actions_recognized.get("passing", 0) >= max(2, actions_recognized.get("shooting", 0)):
-            key_insights.append("Ball movement was an important part of the possession flow.")
-        recommendations.append("Check ball movement efficiency and spacing.")
+            key_insights.append("球的转移是当前回合推进的重要组成部分。")
+        recommendations.append("建议结合空间和传导效率继续优化球的转移。")
     if actions_recognized.get("dribbling", 0) > 0:
-        key_insights.append("Ball-handling actions were frequently present.")
+        key_insights.append("片段中运球发起和持球处理较为频繁。")
         if actions_recognized.get("dribbling", 0) > actions_recognized.get("passing", 0):
-            recommendations.append("Balance dribble creation with quicker passing decisions.")
+            recommendations.append("建议在持球创造与快速出球之间找到更好的平衡。")
 
     if not recommendations:
-        recommendations.append("Collect more stable analysis samples for deeper evaluation.")
+        recommendations.append("建议继续积累更稳定的视频样本，以便进行更深入的分析。")
 
     key_insights = _deduplicate_text_items(key_insights)
     recommendations = _deduplicate_text_items(recommendations)
@@ -362,23 +362,23 @@ def format_team_comparison(team_stats: Dict[str, Dict[str, Any]]) -> Dict[str, A
 
     summary: List[str] = []
     if leading_team == "team_a":
-        summary.append(f"Team A led the score output by {score_a - score_b} points.")
+        summary.append(f"A队在当前片段中得分领先 {score_a - score_b} 分。")
     elif leading_team == "team_b":
-        summary.append(f"Team B led the score output by {score_b - score_a} points.")
+        summary.append(f"B队在当前片段中得分领先 {score_b - score_a} 分。")
     else:
-        summary.append("Both teams were level on scoring output in this segment.")
+        summary.append("当前片段两队在得分端表现接近。")
 
     if leaders["field_goal_percentage"]["leader"] != "tie":
         summary.append(
-            f"{_format_team_label(leaders['field_goal_percentage']['leader'])} showed the better field goal efficiency."
+            f"{_format_team_label(leaders['field_goal_percentage']['leader'])}在投篮效率上更占优。"
         )
     if leaders["assists"]["leader"] != "tie":
         summary.append(
-            f"{_format_team_label(leaders['assists']['leader'])} moved the ball more effectively."
+            f"{_format_team_label(leaders['assists']['leader'])}在传导和组织上更流畅。"
         )
     if leaders["turnovers"]["leader"] != "tie":
         summary.append(
-            f"{_format_team_label(leaders['turnovers']['leader'])} protected the ball better."
+            f"{_format_team_label(leaders['turnovers']['leader'])}在控球稳定性上表现更好。"
         )
 
     return {
@@ -411,26 +411,26 @@ def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, An
     summary = []
     if _safe_int(top_scorer.get("points")) > 0:
         summary.append(
-            f"{top_scorer.get('player_name', 'A player')} was the primary scorer with "
-            f"{_safe_int(top_scorer.get('points'))} points."
+            f"{top_scorer.get('player_name', '该球员')}是当前片段的主要得分点，得到 "
+            f"{_safe_int(top_scorer.get('points'))} 分。"
         )
     if _safe_int(top_playmaker.get("assists")) > 0:
         summary.append(
-            f"{top_playmaker.get('player_name', 'A player')} led the playmaking with "
-            f"{_safe_int(top_playmaker.get('assists'))} assists."
+            f"{top_playmaker.get('player_name', '该球员')}承担了更多组织任务，送出 "
+            f"{_safe_int(top_playmaker.get('assists'))} 次助攻。"
         )
     if _safe_int(top_rebounder.get("rebounds")) > 0:
         summary.append(
-            f"{top_rebounder.get('player_name', 'A player')} controlled the glass with "
-            f"{_safe_int(top_rebounder.get('rebounds'))} rebounds."
+            f"{top_rebounder.get('player_name', '该球员')}在篮板端更具影响力，拿到 "
+            f"{_safe_int(top_rebounder.get('rebounds'))} 个篮板。"
         )
 
     defender_score = _safe_int(top_defender.get("steals")) + _safe_int(top_defender.get("blocks"))
     if defender_score > 0:
         summary.append(
-            f"{top_defender.get('player_name', 'A player')} stood out defensively with "
-            f"{_safe_int(top_defender.get('steals'))} steals and "
-            f"{_safe_int(top_defender.get('blocks'))} blocks."
+            f"{top_defender.get('player_name', '该球员')}在防守端表现突出，贡献 "
+            f"{_safe_int(top_defender.get('steals'))} 次抢断和 "
+            f"{_safe_int(top_defender.get('blocks'))} 次盖帽。"
         )
 
     return {
