@@ -36,6 +36,13 @@ def build_default_result() -> Dict[str, Any]:
             "leaders": {},
             "summary": [],
         },
+        "player_highlights": {
+            "top_scorer": {},
+            "top_playmaker": {},
+            "top_rebounder": {},
+            "top_defender": {},
+            "summary": [],
+        },
         "total_frames": 0,
         "duration_seconds": 0,
         "players_detected": 0,
@@ -71,12 +78,14 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
         actions_recognized=actions_recognized,
     )
     team_comparison = format_team_comparison(team_stats)
+    player_highlights = format_player_highlights(player_stats)
 
     result["player_stats"] = player_stats
     result["team_stats"] = team_stats
     result["actions_recognized"] = actions_recognized
     result["analysis_summary"] = analysis_summary
     result["team_comparison"] = team_comparison
+    result["player_highlights"] = player_highlights
 
     result["player_count"] = len(player_stats) or _safe_int(
         statistics.get("total_tracks_identified") or analysis_results.get("players_detected")
@@ -380,6 +389,63 @@ def format_team_comparison(team_stats: Dict[str, Dict[str, Any]]) -> Dict[str, A
     }
 
 
+def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """生成球员层面的亮点摘要。"""
+    if not player_stats:
+        return {
+            "top_scorer": {},
+            "top_playmaker": {},
+            "top_rebounder": {},
+            "top_defender": {},
+            "summary": [],
+        }
+
+    top_scorer = max(player_stats, key=lambda item: _safe_int(item.get("points")))
+    top_playmaker = max(player_stats, key=lambda item: _safe_int(item.get("assists")))
+    top_rebounder = max(player_stats, key=lambda item: _safe_int(item.get("rebounds")))
+    top_defender = max(
+        player_stats,
+        key=lambda item: _safe_int(item.get("steals")) + _safe_int(item.get("blocks")),
+    )
+
+    summary = []
+    if _safe_int(top_scorer.get("points")) > 0:
+        summary.append(
+            f"{top_scorer.get('player_name', 'A player')} was the primary scorer with "
+            f"{_safe_int(top_scorer.get('points'))} points."
+        )
+    if _safe_int(top_playmaker.get("assists")) > 0:
+        summary.append(
+            f"{top_playmaker.get('player_name', 'A player')} led the playmaking with "
+            f"{_safe_int(top_playmaker.get('assists'))} assists."
+        )
+    if _safe_int(top_rebounder.get("rebounds")) > 0:
+        summary.append(
+            f"{top_rebounder.get('player_name', 'A player')} controlled the glass with "
+            f"{_safe_int(top_rebounder.get('rebounds'))} rebounds."
+        )
+
+    defender_score = _safe_int(top_defender.get("steals")) + _safe_int(top_defender.get("blocks"))
+    if defender_score > 0:
+        summary.append(
+            f"{top_defender.get('player_name', 'A player')} stood out defensively with "
+            f"{_safe_int(top_defender.get('steals'))} steals and "
+            f"{_safe_int(top_defender.get('blocks'))} blocks."
+        )
+
+    return {
+        "top_scorer": _build_highlight_entry(top_scorer, "points"),
+        "top_playmaker": _build_highlight_entry(top_playmaker, "assists"),
+        "top_rebounder": _build_highlight_entry(top_rebounder, "rebounds"),
+        "top_defender": {
+            **_build_highlight_entry(top_defender, "steals"),
+            "secondary_metric": "blocks",
+            "secondary_value": _safe_int(top_defender.get("blocks")),
+        },
+        "summary": _deduplicate_text_items(summary),
+    }
+
+
 def estimate_accuracy(
     analysis_results: Dict[str, Any],
     player_stats: List[Dict[str, Any]],
@@ -539,3 +605,12 @@ def _format_team_label(team_key: str) -> str:
     if team_key == "team_b":
         return "Team B"
     return "Neither team"
+
+
+def _build_highlight_entry(player: Dict[str, Any], primary_metric: str) -> Dict[str, Any]:
+    return {
+        "player_name": player.get("player_name", ""),
+        "team": player.get("team", ""),
+        "metric": primary_metric,
+        "value": _safe_int(player.get(primary_metric)),
+    }
