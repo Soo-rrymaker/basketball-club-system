@@ -97,6 +97,9 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertGreaterEqual(result["turnovers"], 10)
         self.assertGreater(result["accuracy"], 0.65)
         self.assertLess(result["accuracy"], 0.75)
+        self.assertEqual(result["team_comparison"]["leading_team"], "team_a")
+        self.assertEqual(result["team_comparison"]["score_gap"], 4)
+        self.assertEqual(result["team_comparison"]["leaders"]["points"]["leader"], "team_a")
         self.assertTrue(result["analysis_summary"]["key_insights"])
         self.assertTrue(result["analysis_summary"]["recommendations"])
 
@@ -221,6 +224,7 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertIn("shot selection", recommendations)
         self.assertIn("spacing", recommendations)
         self.assertIn("Balance dribble creation with quicker passing decisions.", recommendations)
+        self.assertTrue(result["team_comparison"]["summary"])
 
 
 class BasketballAnalyzerResultTests(SimpleTestCase):

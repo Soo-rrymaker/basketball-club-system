@@ -30,6 +30,12 @@ def build_default_result() -> Dict[str, Any]:
             "key_insights": [],
             "recommendations": [],
         },
+        "team_comparison": {
+            "leading_team": "",
+            "score_gap": 0,
+            "leaders": {},
+            "summary": [],
+        },
         "total_frames": 0,
         "duration_seconds": 0,
         "players_detected": 0,
@@ -64,11 +70,13 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
         team_stats=team_stats,
         actions_recognized=actions_recognized,
     )
+    team_comparison = format_team_comparison(team_stats)
 
     result["player_stats"] = player_stats
     result["team_stats"] = team_stats
     result["actions_recognized"] = actions_recognized
     result["analysis_summary"] = analysis_summary
+    result["team_comparison"] = team_comparison
 
     result["player_count"] = len(player_stats) or _safe_int(
         statistics.get("total_tracks_identified") or analysis_results.get("players_detected")
@@ -318,6 +326,60 @@ def format_analysis_summary(
     }
 
 
+def format_team_comparison(team_stats: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """生成球队层面的对比摘要。"""
+    team_a = team_stats.get("team_a") or _build_empty_team_stats()
+    team_b = team_stats.get("team_b") or _build_empty_team_stats()
+
+    leaders = {
+        "points": _compare_team_metric(team_a, team_b, "points"),
+        "field_goal_percentage": _compare_team_metric(team_a, team_b, "field_goal_percentage"),
+        "three_point_percentage": _compare_team_metric(team_a, team_b, "three_point_percentage"),
+        "assists": _compare_team_metric(team_a, team_b, "assists"),
+        "rebounds": _compare_team_metric(team_a, team_b, "rebounds"),
+        "turnovers": _compare_team_metric(team_a, team_b, "turnovers", lower_is_better=True),
+        "steals": _compare_team_metric(team_a, team_b, "steals"),
+        "blocks": _compare_team_metric(team_a, team_b, "blocks"),
+    }
+
+    score_a = _safe_int(team_a.get("points"))
+    score_b = _safe_int(team_b.get("points"))
+    if score_a > score_b:
+        leading_team = "team_a"
+    elif score_b > score_a:
+        leading_team = "team_b"
+    else:
+        leading_team = "tie"
+
+    summary: List[str] = []
+    if leading_team == "team_a":
+        summary.append(f"Team A led the score output by {score_a - score_b} points.")
+    elif leading_team == "team_b":
+        summary.append(f"Team B led the score output by {score_b - score_a} points.")
+    else:
+        summary.append("Both teams were level on scoring output in this segment.")
+
+    if leaders["field_goal_percentage"]["leader"] != "tie":
+        summary.append(
+            f"{_format_team_label(leaders['field_goal_percentage']['leader'])} showed the better field goal efficiency."
+        )
+    if leaders["assists"]["leader"] != "tie":
+        summary.append(
+            f"{_format_team_label(leaders['assists']['leader'])} moved the ball more effectively."
+        )
+    if leaders["turnovers"]["leader"] != "tie":
+        summary.append(
+            f"{_format_team_label(leaders['turnovers']['leader'])} protected the ball better."
+        )
+
+    return {
+        "leading_team": leading_team,
+        "score_gap": abs(score_a - score_b),
+        "leaders": leaders,
+        "summary": _deduplicate_text_items(summary),
+    }
+
+
 def estimate_accuracy(
     analysis_results: Dict[str, Any],
     player_stats: List[Dict[str, Any]],
@@ -445,3 +507,35 @@ def _deduplicate_text_items(items: List[str]) -> List[str]:
         seen.add(normalized)
         ordered_items.append(normalized)
     return ordered_items
+
+
+def _compare_team_metric(
+    team_a: Dict[str, Any],
+    team_b: Dict[str, Any],
+    metric: str,
+    lower_is_better: bool = False,
+) -> Dict[str, Any]:
+    value_a = _safe_float(team_a.get(metric))
+    value_b = _safe_float(team_b.get(metric))
+
+    if value_a == value_b:
+        leader = "tie"
+    elif lower_is_better:
+        leader = "team_a" if value_a < value_b else "team_b"
+    else:
+        leader = "team_a" if value_a > value_b else "team_b"
+
+    return {
+        "leader": leader,
+        "team_a": value_a,
+        "team_b": value_b,
+        "gap": round(abs(value_a - value_b), 4),
+    }
+
+
+def _format_team_label(team_key: str) -> str:
+    if team_key == "team_a":
+        return "Team A"
+    if team_key == "team_b":
+        return "Team B"
+    return "Neither team"
