@@ -8,7 +8,11 @@ from django.utils import timezone
 
 from .models import Event, Match, VideoAnalysis
 from .tasks import analyze_video
+from .video_analysis.analyzer import BasketballAnalyzer
+from .video_analysis.behavior_recognizer import BasketballAction
+from .video_analysis.detector import Detection
 from .video_analysis.result_formatter import build_default_result, format_analysis_result
+from .video_analysis.tracker import ByteTrackTracker, Track
 
 
 class VideoAnalysisResultFormatterTests(SimpleTestCase):
@@ -69,9 +73,9 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
                 },
             ],
             "actions": [
-                {"action_type": "shooting"},
-                {"action_type": "passing"},
-                {"action_type": "passing"},
+                {"action_type": "shoot"},
+                {"action_type": "pass"},
+                {"action_type": "pass"},
             ],
         }
 
@@ -98,6 +102,93 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         result = format_analysis_result(None)
 
         self.assertEqual(result, build_default_result())
+
+
+class BasketballAnalyzerResultTests(SimpleTestCase):
+    def test_get_analysis_results_enriches_player_tracks_and_separates_ball_tracks(self):
+        analyzer = BasketballAnalyzer()
+        analyzer.video_info = {
+            "width": 1280,
+            "height": 720,
+            "fps": 30.0,
+            "duration": 10.0,
+            "frame_count": 300,
+            "resolution": "1280x720",
+        }
+        analyzer.statistics = {
+            "total_frames_processed": 300,
+            "total_tracks_identified": 2,
+            "total_actions_recognized": 2,
+        }
+        analyzer.is_analyzed = True
+        analyzer.analysis_progress = 1.0
+
+        player_track = Track(
+            track_id=2,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((100, 100, 150, 220), 0.95, 0, "person", frame_index=1),
+                Detection((120, 100, 170, 220), 0.93, 0, "person", frame_index=3),
+            ],
+            start_frame=1,
+            end_frame=3,
+        )
+        ball_track = Track(
+            track_id=9,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((300, 120, 320, 140), 0.88, 32, "sports ball", frame_index=2),
+            ],
+            start_frame=2,
+            end_frame=2,
+        )
+
+        tracker = ByteTrackTracker()
+        tracker.tracks = {
+            player_track.track_id: player_track,
+            ball_track.track_id: ball_track,
+        }
+        tracker.frame_count = 3
+
+        analyzer.tracker = tracker
+        analyzer.all_tracks = [player_track, ball_track]
+        analyzer.all_actions = [
+            BasketballAction(
+                action_type="pass",
+                start_frame=1,
+                end_frame=2,
+                confidence=0.8,
+                participants=[2],
+                passer_id=2,
+                position=(150, 300),
+            ),
+            BasketballAction(
+                action_type="shoot",
+                start_frame=3,
+                end_frame=5,
+                confidence=0.9,
+                participants=[2],
+                shooter_id=2,
+                position=(900, 500),
+            ),
+        ]
+
+        results = analyzer.get_analysis_results()
+
+        self.assertEqual(len(results["tracks"]), 1)
+        self.assertEqual(len(results["ball_tracks"]), 1)
+        self.assertEqual(results["tracks"][0]["track_id"], 2)
+        self.assertEqual(results["tracks"][0]["team"], "team_a")
+        self.assertEqual(results["tracks"][0]["field_goal_attempted"], 1)
+        self.assertEqual(results["tracks"][0]["field_goal_made"], 1)
+        self.assertEqual(results["tracks"][0]["three_point_attempted"], 1)
+        self.assertEqual(results["tracks"][0]["three_point_made"], 1)
+        self.assertEqual(results["tracks"][0]["points"], 3)
+        self.assertEqual(results["tracks"][0]["assists"], 1)
+        self.assertEqual(results["tracks"][0]["action_counts"]["shoot"], 1)
+        self.assertEqual(results["ball_tracks"][0]["class_name"], "sports ball")
 
 
 @override_settings(MEDIA_ROOT=tempfile.gettempdir())

@@ -196,8 +196,18 @@ def format_team_stats(player_stats: List[Dict[str, Any]]) -> Dict[str, Dict[str,
 
 def format_action_summary(actions: Any) -> Dict[str, int]:
     """将动作列表或动作字典统一汇总为计数字典。"""
+    action_aliases = {
+        "pass": "passing",
+        "shoot": "shooting",
+        "dribble": "dribbling",
+    }
+
     if isinstance(actions, dict):
-        return {str(key): _safe_int(value) for key, value in actions.items()}
+        normalized: Dict[str, int] = {}
+        for key, value in actions.items():
+            normalized_key = action_aliases.get(str(key), str(key))
+            normalized[normalized_key] = normalized.get(normalized_key, 0) + _safe_int(value)
+        return normalized
 
     if not isinstance(actions, list):
         return {}
@@ -207,6 +217,7 @@ def format_action_summary(actions: Any) -> Dict[str, int]:
         if not isinstance(action, dict):
             continue
         action_type = action.get("action_type") or action.get("type") or "unknown"
+        action_type = action_aliases.get(str(action_type), str(action_type))
         summary[action_type] = summary.get(action_type, 0) + 1
     return summary
 

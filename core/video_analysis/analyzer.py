@@ -568,15 +568,216 @@ class BasketballAnalyzer:
     
     def get_analysis_results(self) -> Dict:
         """获取分析结果"""
+        player_tracks = self.tracker.get_player_tracks() if self.tracker else []
+        ball_tracks = self.tracker.get_ball_tracks() if self.tracker else []
+
         return {
             'video_info': self.video_info,
             'statistics': self.statistics,
-            'tracks': [track.to_dict() for track in self.all_tracks],
+            'tracks': self._build_enriched_track_results(player_tracks),
+            'ball_tracks': [track.to_dict() for track in ball_tracks],
             'actions': [action.to_dict() for action in self.all_actions],
             'tactics': [tactic.to_dict() for tactic in self.all_tactics],
             'is_analyzed': self.is_analyzed,
             'progress': self.analysis_progress
         }
+
+    def _build_enriched_track_results(self, tracks: List[Track]) -> List[Dict]:
+        """构建面向结果适配层的增强球员轨迹数据。"""
+        fps = (self.video_info or {}).get('fps') or 30.0
+        court_width = (self.video_info or {}).get('width') or 0
+        action_index = self._build_action_index()
+
+        enriched_tracks = []
+        for track in tracks:
+            enriched_tracks.append(
+                self._build_single_track_result(
+                    track=track,
+                    fps=fps,
+                    court_width=court_width,
+                    action_summary=action_index.get(track.track_id, {}),
+                )
+            )
+
+        return enriched_tracks
+
+    def _build_action_index(self) -> Dict[int, Dict]:
+        """按球员汇总动作统计。"""
+        action_index: Dict[int, Dict] = {}
+
+        for action in self.all_actions:
+            participants = action.participants or []
+            for track_id in participants:
+                summary = action_index.setdefault(
+                    track_id,
+                    {
+                        'pass': 0,
+                        'shoot': 0,
+                        'dribble': 0,
+                        'rebound': 0,
+                        'steal': 0,
+                        'block': 0,
+                        'field_goal_attempted': 0,
+                        'field_goal_made': 0,
+                        'three_point_attempted': 0,
+                        'three_point_made': 0,
+                        'free_throw_attempted': 0,
+                        'free_throw_made': 0,
+                        'assists': 0,
+                        'rebounds': 0,
+                        'steals': 0,
+                        'blocks': 0,
+                        'points': 0,
+                    },
+                )
+
+                action_type = action.action_type or 'unknown'
+                if action_type in summary:
+                    summary[action_type] += 1
+
+                if action_type == 'pass' and action.passer_id == track_id:
+                    summary['assists'] += 1
+                elif action_type == 'rebound':
+                    summary['rebounds'] += 1
+                elif action_type == 'steal':
+                    summary['steals'] += 1
+                elif action_type == 'block':
+                    summary['blocks'] += 1
+
+            if action.action_type == 'shoot' and action.shooter_id is not None:
+                shooter_summary = action_index.setdefault(
+                    action.shooter_id,
+                    {
+                        'pass': 0,
+                        'shoot': 0,
+                        'dribble': 0,
+                        'rebound': 0,
+                        'steal': 0,
+                        'block': 0,
+                        'field_goal_attempted': 0,
+                        'field_goal_made': 0,
+                        'three_point_attempted': 0,
+                        'three_point_made': 0,
+                        'free_throw_attempted': 0,
+                        'free_throw_made': 0,
+                        'assists': 0,
+                        'rebounds': 0,
+                        'steals': 0,
+                        'blocks': 0,
+                        'points': 0,
+                    },
+                )
+
+                shooter_summary['field_goal_attempted'] += 1
+                is_three_point = self._is_three_point_attempt(action.position)
+                if is_three_point:
+                    shooter_summary['three_point_attempted'] += 1
+
+                is_made_shot = action.confidence >= 0.75
+                if is_made_shot:
+                    shooter_summary['field_goal_made'] += 1
+                    if is_three_point:
+                        shooter_summary['three_point_made'] += 1
+                        shooter_summary['points'] += 3
+                    else:
+                        shooter_summary['points'] += 2
+
+        return action_index
+
+    def _build_single_track_result(
+        self,
+        track: Track,
+        fps: float,
+        court_width: int,
+        action_summary: Dict,
+    ) -> Dict:
+        """生成单个球员轨迹的增强结果。"""
+        latest_detection = track.get_latest_detection()
+        trajectory = track.get_trajectory()
+        frames = track.get_frames()
+        speed_samples = self._calculate_speed_samples(trajectory, frames, fps)
+        total_distance = round(sum(speed_samples) / fps, 2) if fps > 0 else 0.0
+        avg_speed = round(sum(speed_samples) / len(speed_samples), 2) if speed_samples else 0.0
+        max_speed = round(max(speed_samples), 2) if speed_samples else 0.0
+
+        result = track.to_dict()
+        result['id'] = track.track_id
+        result['team'] = self._estimate_team(track, court_width)
+        result['trajectory_points'] = len(trajectory)
+        result['average_speed'] = avg_speed
+        result['max_speed'] = max_speed
+        result['total_distance'] = total_distance
+        result['field_goal_attempted'] = action_summary.get('field_goal_attempted', 0)
+        result['field_goal_made'] = action_summary.get('field_goal_made', 0)
+        result['three_point_attempted'] = action_summary.get('three_point_attempted', 0)
+        result['three_point_made'] = action_summary.get('three_point_made', 0)
+        result['free_throw_attempted'] = action_summary.get('free_throw_attempted', 0)
+        result['free_throw_made'] = action_summary.get('free_throw_made', 0)
+        result['assists'] = action_summary.get('assists', 0)
+        result['rebounds'] = action_summary.get('rebounds', 0)
+        result['steals'] = action_summary.get('steals', 0)
+        result['blocks'] = action_summary.get('blocks', 0)
+        result['points'] = action_summary.get('points', 0)
+        result['action_counts'] = {
+            'pass': action_summary.get('pass', 0),
+            'shoot': action_summary.get('shoot', 0),
+            'dribble': action_summary.get('dribble', 0),
+            'rebound': action_summary.get('rebound', 0),
+            'steal': action_summary.get('steal', 0),
+            'block': action_summary.get('block', 0),
+        }
+
+        if latest_detection is not None:
+            result['latest_bbox'] = latest_detection.bbox
+            result['latest_confidence'] = latest_detection.confidence
+
+        return result
+
+    def _calculate_speed_samples(
+        self,
+        trajectory: List[Tuple[float, float]],
+        frames: List[int],
+        fps: float,
+    ) -> List[float]:
+        """根据轨迹计算速度样本。"""
+        if len(trajectory) < 2 or len(frames) < 2:
+            return []
+
+        speed_samples = []
+        for index in range(1, len(trajectory)):
+            dx = trajectory[index][0] - trajectory[index - 1][0]
+            dy = trajectory[index][1] - trajectory[index - 1][1]
+            distance = float(np.sqrt(dx ** 2 + dy ** 2))
+            frame_delta = frames[index] - frames[index - 1]
+            if frame_delta <= 0 or fps <= 0:
+                continue
+            speed_samples.append(distance / (frame_delta / fps))
+
+        return speed_samples
+
+    def _estimate_team(self, track: Track, court_width: int) -> str:
+        """根据球员平均位置粗略估计球队归属。"""
+        trajectory = track.get_trajectory()
+        if not trajectory or court_width <= 0:
+            return 'team_a' if track.track_id % 2 == 0 else 'team_b'
+
+        average_x = sum(point[0] for point in trajectory) / len(trajectory)
+        return 'team_a' if average_x <= court_width / 2 else 'team_b'
+
+    def _is_three_point_attempt(self, position: Optional[Tuple[float, float]]) -> bool:
+        """基于出手位置做简化三分判断。"""
+        if position is None:
+            return False
+
+        court_width = (self.video_info or {}).get('width') or self.config['behavior_recognizer']['court_width']
+        court_height = (self.video_info or {}).get('height') or self.config['behavior_recognizer']['court_height']
+        hoop_x = court_width / 2
+        hoop_y = min(50, court_height * 0.1)
+
+        dx = position[0] - hoop_x
+        dy = position[1] - hoop_y
+        distance = float(np.sqrt(dx ** 2 + dy ** 2))
+        return distance >= max(court_width * 0.28, 180)
     
     def get_progress(self) -> float:
         """获取分析进度"""
