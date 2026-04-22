@@ -154,54 +154,14 @@ def analyze_video(video_analysis_id):
 
 def _generate_analysis_result(analysis_results, video_analysis):
     """
-    将算法输出的分析结果转换为系统需要的格式
+    将真实分析器输出统一交给结果适配层处理。
+
+    这里保留同名函数，避免影响现有任务主流程调用入口。
     """
     try:
-        # 从算法结果中提取数据
-        total_frames = analysis_results.get('total_frames', 0)
-        duration_seconds = analysis_results.get('duration', 0)
-        tracks = analysis_results.get('tracks', [])
-        actions = analysis_results.get('actions', {})
-        
-        # 生成球员统计数据
-        player_stats = []
-        for i, track in enumerate(tracks[:10]):  # 最多10个球员
-            player_stat = {
-                'player_number': track.get('id', i + 1),
-                'player_name': f"Player {track.get('id', i + 1)}",
-                'team': _determine_team_from_track(track),
-                'points': _calculate_points_from_track(track),
-                'rebounds': _calculate_rebounds_from_track(track),
-                'assists': _calculate_assists_from_track(track),
-                'steals': _calculate_steals_from_track(track),
-                'blocks': _calculate_blocks_from_track(track),
-                'field_goal_made': track.get('field_goal_made', 0),
-                'field_goal_attempted': track.get('field_goal_attempted', 0),
-                'three_point_made': track.get('three_point_made', 0),
-                'three_point_attempted': track.get('three_point_attempted', 0),
-                'free_throw_made': track.get('free_throw_made', 0),
-                'free_throw_attempted': track.get('free_throw_attempted', 0)
-            }
-            player_stats.append(player_stat)
-        
-        # 生成球队统计数据
-        team_stats = _generate_team_stats_from_results(analysis_results)
-        
-        # 生成分析摘要
-        analysis_summary = _generate_analysis_summary(analysis_results)
-        
-        return {
-            'total_frames': total_frames,
-            'duration_seconds': duration_seconds,
-            'players_detected': len(tracks),
-            'actions_recognized': actions,
-            'team_stats': team_stats,
-            'player_stats': player_stats,
-            'analysis_summary': analysis_summary
-        }
+        return format_analysis_result(analysis_results, video_analysis=video_analysis)
     except Exception as e:
-        logger.error(f"生成分析结果时发生错误: {str(e)}")
-        # 如果转换失败，返回模拟结果
+        logger.error(f"结果适配失败: {str(e)}")
         return _generate_simulated_result(video_analysis)
 
 def _generate_simulated_result(video_analysis):
@@ -503,18 +463,6 @@ def _generate_analysis_summary(analysis_results):
         'recommendations': recommendations
     }
 
-
-def _generate_analysis_result(analysis_results, video_analysis):
-    """
-    将真实分析器输出统一交给结果适配层处理。
-
-    这里保留同名函数，避免影响现有任务主流程调用入口。
-    """
-    try:
-        return format_analysis_result(analysis_results, video_analysis=video_analysis)
-    except Exception as e:
-        logger.error(f"结果适配失败: {str(e)}")
-        return _generate_simulated_result(video_analysis)
 
 def process_video_async(video_analysis_id):
     """
