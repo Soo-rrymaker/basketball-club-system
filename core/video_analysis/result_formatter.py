@@ -34,6 +34,11 @@ def build_default_result() -> Dict[str, Any]:
             "tactic_reasons": [],
             "player_role_reasons": [],
         },
+        "result_reliability": {
+            "level": "low",
+            "label": "低",
+            "description": "当前结果更适合作为辅助参考。",
+        },
         "analysis_summary": {
             "key_insights": [],
             "recommendations": [],
@@ -162,6 +167,11 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
         analysis_results=analysis_results,
         player_stats=player_stats,
         action_count=result["action_count"],
+    )
+    result["result_reliability"] = build_result_reliability(
+        accuracy=result["accuracy"],
+        action_events=action_events,
+        tactic_events=tactic_events,
     )
 
     return result
@@ -1283,6 +1293,33 @@ def _get_reliability_label(level: str) -> str:
         "medium": "中",
         "low": "低",
     }.get(level, "低")
+
+
+def build_result_reliability(
+    accuracy: float,
+    action_events: List[Dict[str, Any]],
+    tactic_events: List[Dict[str, Any]],
+) -> Dict[str, str]:
+    combined_events = list(action_events) + list(tactic_events)
+    if combined_events:
+        average_confidence = sum(_safe_float(item.get("confidence")) for item in combined_events) / len(combined_events)
+    else:
+        average_confidence = 0.0
+
+    score = accuracy * 0.7 + average_confidence * 0.3
+    level = _classify_reliability(score)
+
+    description_map = {
+        "high": "当前结果稳定性较高，适合结合录像回看进行片段复盘。",
+        "medium": "当前结果可用于辅助判断事件和球员角色，建议结合录像回看一起解读。",
+        "low": "当前结果更适合作为事件定位和演示参考，结论需谨慎解读。",
+    }
+
+    return {
+        "level": level,
+        "label": _get_reliability_label(level),
+        "description": description_map[level],
+    }
 
 
 def _get_action_event_label(action_type: str) -> str:

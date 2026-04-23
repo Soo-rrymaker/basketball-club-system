@@ -31,6 +31,7 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertIn("tactic_events", result)
         self.assertIn("event_timeline", result)
         self.assertIn("analysis_explanations", result)
+        self.assertIn("result_reliability", result)
         self.assertIn("analysis_summary", result)
         self.assertIn("key_insights", result["analysis_summary"])
         self.assertIn("recommendations", result["analysis_summary"])
@@ -405,6 +406,9 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertEqual(result["tactic_events"][0]["reliability_level"], "medium")
         self.assertEqual(result["tactic_events"][0]["reliability_label"], "中")
         self.assertEqual(result["event_timeline"][0]["kind"], "action")
+        self.assertEqual(result["result_reliability"]["level"], "medium")
+        self.assertEqual(result["result_reliability"]["label"], "中")
+        self.assertTrue(result["result_reliability"]["description"])
 
     def test_format_analysis_result_enriches_behavior_focused_player_metrics(self):
         analysis_results = {

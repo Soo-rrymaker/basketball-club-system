@@ -295,6 +295,13 @@
                         <span class="label">实际采样帧数：</span>
                         <span class="value">{{ getCurrentSampledFrameCount() }} 帧</span>
                       </div>
+                      <div v-if="getCurrentResultReliabilityLabel()" class="summary-item">
+                        <span class="label">整体可靠性：</span>
+                        <span class="value">{{ getCurrentResultReliabilityLabel() }}</span>
+                      </div>
+                      <div v-if="getCurrentResultReliabilityDescription()" class="summary-hint-block">
+                        {{ getCurrentResultReliabilityDescription() }}
+                      </div>
                       <div v-if="getCurrentInterpretationHint()" class="summary-hint-block">
                         {{ getCurrentInterpretationHint() }}
                       </div>
@@ -316,6 +323,10 @@
                       <div class="summary-item">
                         <span class="label">分析准确率：</span>
                         <span class="value">{{ (currentAnalysis.detection_results?.accuracy || 0) * 100 }}%</span>
+                      </div>
+                      <div v-if="getCurrentResultReliabilityLabel()" class="summary-item">
+                        <span class="label">结果等级：</span>
+                        <span class="value">{{ getCurrentResultReliabilityLabel() }}</span>
                       </div>
                     </el-card>
                   </el-col>
@@ -1152,6 +1163,20 @@ export default {
       }
 
       return '提示：当前结果更适合用于辅助回看视频和理解事件脉络，传统得分、助攻、篮板等字段仅作参考。'
+    },
+
+    getCurrentResultReliability() {
+      return this.currentAnalysis?.detection_results?.result_reliability || {}
+    },
+
+    getCurrentResultReliabilityLabel() {
+      return this.getCurrentResultReliability().label
+        ? `可靠性${this.getCurrentResultReliability().label}`
+        : ''
+    },
+
+    getCurrentResultReliabilityDescription() {
+      return this.getCurrentResultReliability().description || ''
     },
 
     getTimelineInterpretationHint() {
