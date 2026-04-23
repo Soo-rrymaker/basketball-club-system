@@ -641,12 +641,22 @@ def format_player_highlights(
         "top_scorer": _build_highlight_entry(top_scorer, "points"),
         "top_playmaker": _build_highlight_entry(top_playmaker, "assists"),
         "top_ball_handler": _build_highlight_entry(top_ball_handler, "dribbles"),
-        "top_rebounder": _build_highlight_entry(top_rebounder, "rebounds"),
-        "top_defender": {
-            **_build_highlight_entry(top_defender, "steals"),
-            "secondary_metric": "blocks",
-            "secondary_value": _safe_int(top_defender.get("blocks")),
-        },
+        "top_rebounder": _build_highlight_entry_with_threshold(top_rebounder, "rebounds"),
+        "top_defender": (
+            {
+                **_build_highlight_entry_with_threshold(
+                    {
+                        **top_defender,
+                        "steals": _safe_int(top_defender.get("steals")) + _safe_int(top_defender.get("blocks")),
+                    },
+                    "steals",
+                ),
+                "secondary_metric": "blocks",
+                "secondary_value": _safe_int(top_defender.get("blocks")),
+            }
+            if (_safe_int(top_defender.get("steals")) + _safe_int(top_defender.get("blocks"))) > 0
+            else {}
+        ),
         "summary": _deduplicate_text_items(summary),
     }
 
@@ -903,9 +913,20 @@ def _format_team_label(team_key: str) -> str:
 
 
 def _build_highlight_entry(player: Dict[str, Any], primary_metric: str) -> Dict[str, Any]:
+    return _build_highlight_entry_with_threshold(player, primary_metric)
+
+
+def _build_highlight_entry_with_threshold(
+    player: Dict[str, Any],
+    primary_metric: str,
+    min_value: int = 1,
+) -> Dict[str, Any]:
+    value = _safe_int(player.get(primary_metric))
+    if value < min_value:
+        return {}
     return {
         "player_name": player.get("player_name", ""),
         "team": player.get("team", ""),
         "metric": primary_metric,
-        "value": _safe_int(player.get(primary_metric)),
+        "value": value,
     }
