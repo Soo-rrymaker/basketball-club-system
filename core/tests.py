@@ -331,6 +331,43 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertIn("缩小采样间隔", recommendations)
         self.assertIn("Player 2在当前片段跑动更积极", highlight_summary)
 
+    def test_format_analysis_result_surfaces_action_driven_highlights_without_box_score(self):
+        analysis_results = {
+            "tracks": [
+                {
+                    "track_id": 9,
+                    "player_name": "Player 9",
+                    "team": "team_b",
+                    "field_goal_attempted": 1,
+                    "action_counts": {"shoot": 1},
+                    "total_distance": 180.0,
+                },
+                {
+                    "track_id": 46,
+                    "player_name": "Player 46",
+                    "team": "team_a",
+                    "action_counts": {"pass": 1},
+                    "total_distance": 150.0,
+                },
+            ],
+            "actions": [
+                {"action_type": "pass", "participants": [46, 9], "passer_id": 46, "receiver_id": 9},
+                {"action_type": "shoot", "participants": [9], "shooter_id": 9},
+            ],
+        }
+
+        result = format_analysis_result(analysis_results)
+        key_insights = " ".join(result["analysis_summary"]["key_insights"])
+        highlight_summary = " ".join(result["player_highlights"]["summary"])
+
+        self.assertEqual(result["actions_recognized"]["passing"], 1)
+        self.assertEqual(result["actions_recognized"]["shooting"], 1)
+        self.assertEqual(result["player_stats"][0]["action_counts"]["shoot"], 1)
+        self.assertEqual(result["player_stats"][1]["action_counts"]["pass"], 1)
+        self.assertIn("Player 9在当前片段中承担了主要终结尝试", key_insights)
+        self.assertIn("Player 46在球的转移中承担了更多发起任务", key_insights)
+        self.assertIn("Player 46在球的转移与发起上表现较为主动", highlight_summary)
+
 
 class VideoAnalysisTaskConfigTests(SimpleTestCase):
     def test_build_analyzer_config_uses_full_frame_for_small_videos(self):
@@ -363,6 +400,53 @@ class VideoAnalysisTaskConfigTests(SimpleTestCase):
         self.assertGreater(normalized["file_size_mb"], 7000)
         config = _build_analyzer_config(normalized)
         self.assertEqual(config["runtime"]["sampling_mode"], "extreme_sampling")
+
+
+class ByteTrackTrackerTests(SimpleTestCase):
+    def test_tracker_uses_real_frame_index_for_sparse_updates(self):
+        tracker = ByteTrackTracker(max_age=3, min_hits=1, iou_threshold=0.3)
+
+        first_detection = Detection(
+            (100, 100, 150, 220), 0.9, 0, "person", frame_index=0
+        )
+        second_detection = Detection(
+            (102, 100, 152, 220), 0.88, 0, "person", frame_index=10
+        )
+
+        first_tracks = tracker.update([first_detection], frame_index=0)
+        second_tracks = tracker.update([second_detection], frame_index=10)
+
+        self.assertEqual(len(first_tracks), 1)
+        self.assertEqual(len(second_tracks), 1)
+        self.assertEqual(first_tracks[0].track_id, second_tracks[0].track_id)
+        self.assertEqual(second_tracks[0].start_frame, 0)
+        self.assertEqual(second_tracks[0].end_frame, 10)
+        self.assertEqual(tracker.frame_count, 10)
+        self.assertGreaterEqual(tracker.current_max_gap, 20)
+        self.assertEqual(len(tracker.get_player_tracks()), 1)
+
+    def test_tracker_can_keep_inactive_history_for_sparse_analysis(self):
+        tracker = ByteTrackTracker(max_age=3, min_hits=1, iou_threshold=0.3)
+
+        tracker.update(
+            [Detection((100, 100, 150, 220), 0.9, 0, "person", frame_index=0)],
+            frame_index=0,
+        )
+        tracker.update(
+            [Detection((300, 100, 350, 220), 0.88, 0, "person", frame_index=100)],
+            frame_index=100,
+        )
+        tracker.update(
+            [Detection((500, 100, 550, 220), 0.87, 0, "person", frame_index=500)],
+            frame_index=500,
+        )
+        tracker.update(
+            [Detection((502, 100, 552, 220), 0.86, 0, "person", frame_index=510)],
+            frame_index=510,
+        )
+
+        self.assertEqual(len(tracker.get_player_tracks()), 1)
+        self.assertEqual(len(tracker.get_player_tracks(include_inactive=True)), 3)
 
 
 class BasketballAnalyzerResultTests(SimpleTestCase):
@@ -591,10 +675,10 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
             "TrackerStub",
             (),
             {
-                "update": lambda self, detections: [player_track],
-                "get_active_tracks": lambda self: [player_track],
-                "get_player_tracks": lambda self: [player_track],
-                "get_ball_tracks": lambda self: [],
+                "update": lambda self, detections, frame_index=None: [player_track],
+                "get_active_tracks": lambda self, include_inactive=False: [player_track],
+                "get_player_tracks": lambda self, include_inactive=False: [player_track],
+                "get_ball_tracks": lambda self, include_inactive=False: [],
                 "get_track_statistics": lambda self: {
                     "total_tracks": 1,
                     "active_tracks": 1,
@@ -696,10 +780,10 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
             "TrackerStub",
             (),
             {
-                "update": lambda self, detections: [player_track],
-                "get_active_tracks": lambda self: [player_track],
-                "get_player_tracks": lambda self: [player_track],
-                "get_ball_tracks": lambda self: [],
+                "update": lambda self, detections, frame_index=None: [player_track],
+                "get_active_tracks": lambda self, include_inactive=False: [player_track],
+                "get_player_tracks": lambda self, include_inactive=False: [player_track],
+                "get_ball_tracks": lambda self, include_inactive=False: [],
                 "get_track_statistics": lambda self: {
                     "total_tracks": 1,
                     "active_tracks": 1,
@@ -804,10 +888,10 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
             "TrackerStub",
             (),
             {
-                "update": lambda self, detections: [player_track],
-                "get_active_tracks": lambda self: [player_track],
-                "get_player_tracks": lambda self: [player_track],
-                "get_ball_tracks": lambda self: [],
+                "update": lambda self, detections, frame_index=None: [player_track],
+                "get_active_tracks": lambda self, include_inactive=False: [player_track],
+                "get_player_tracks": lambda self, include_inactive=False: [player_track],
+                "get_ball_tracks": lambda self, include_inactive=False: [],
                 "get_track_statistics": lambda self: {
                     "total_tracks": 1,
                     "active_tracks": 1,
@@ -921,6 +1005,178 @@ class BehaviorRecognizerTests(SimpleTestCase):
 
         self.assertIn("dribble", action_types)
         self.assertIn("pass", action_types)
+
+    def test_behavior_recognizer_infers_actions_from_fragmented_ball_tracks(self):
+        recognizer = BehaviorRecognizer(court_width=600, court_height=400)
+
+        player_one = Track(
+            track_id=1,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((80, 200, 120, 280), 0.9, 0, "person", frame_index=0),
+                Detection((90, 200, 130, 280), 0.9, 0, "person", frame_index=20),
+            ],
+            start_frame=0,
+            end_frame=20,
+        )
+        player_two = Track(
+            track_id=2,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((260, 160, 300, 240), 0.9, 0, "person", frame_index=40),
+                Detection((280, 120, 320, 200), 0.9, 0, "person", frame_index=60),
+            ],
+            start_frame=40,
+            end_frame=60,
+        )
+        ball_track_one = Track(
+            track_id=10,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((98, 220, 108, 230), 0.85, 32, "sports ball", frame_index=10),
+            ],
+            start_frame=10,
+            end_frame=10,
+        )
+        ball_track_two = Track(
+            track_id=11,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((288, 132, 298, 142), 0.85, 32, "sports ball", frame_index=50),
+            ],
+            start_frame=50,
+            end_frame=50,
+        )
+
+        tracker = ByteTrackTracker()
+        tracker.tracks = {
+            1: player_one,
+            2: player_two,
+            10: ball_track_one,
+            11: ball_track_two,
+        }
+        tracker.frame_count = 60
+        tracker.current_max_gap = 100
+
+        actions = recognizer.analyze_tracks(tracker, fps=30.0)
+        action_types = [action.action_type for action in actions]
+
+        self.assertIn("pass", action_types)
+        self.assertIn("shoot", action_types)
+
+    def test_behavior_recognizer_uses_real_court_dimensions_for_sparse_shot_candidates(self):
+        recognizer = BehaviorRecognizer(court_width=600, court_height=400)
+        recognizer.set_court_dimensions(1200, 1000)
+
+        player = Track(
+            track_id=7,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((560, 760, 620, 900), 0.9, 0, "person", frame_index=20),
+                Detection((570, 780, 630, 920), 0.9, 0, "person", frame_index=40),
+            ],
+            start_frame=20,
+            end_frame=40,
+        )
+        ball_track_one = Track(
+            track_id=21,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((590, 760, 605, 775), 0.85, 32, "sports ball", frame_index=20),
+            ],
+            start_frame=20,
+            end_frame=20,
+        )
+        ball_track_two = Track(
+            track_id=22,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((596, 900, 611, 915), 0.85, 32, "sports ball", frame_index=40),
+            ],
+            start_frame=40,
+            end_frame=40,
+        )
+
+        tracker = ByteTrackTracker()
+        tracker.tracks = {
+            7: player,
+            21: ball_track_one,
+            22: ball_track_two,
+        }
+        tracker.frame_count = 40
+        tracker.current_max_gap = 60
+
+        actions = recognizer.analyze_tracks(tracker, fps=30.0)
+
+        self.assertIn("shoot", [action.action_type for action in actions])
+
+    def test_behavior_recognizer_infers_shot_after_pass_toward_hoop(self):
+        recognizer = BehaviorRecognizer(court_width=600, court_height=400)
+        recognizer.set_court_dimensions(1200, 1000)
+
+        passer = Track(
+            track_id=1,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((920, 300, 980, 440), 0.9, 0, "person", frame_index=10),
+            ],
+            start_frame=10,
+            end_frame=10,
+        )
+        receiver = Track(
+            track_id=2,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((760, 680, 820, 820), 0.9, 0, "person", frame_index=40),
+            ],
+            start_frame=40,
+            end_frame=40,
+        )
+        ball_track_one = Track(
+            track_id=30,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((950, 350, 965, 365), 0.85, 32, "sports ball", frame_index=10),
+            ],
+            start_frame=10,
+            end_frame=10,
+        )
+        ball_track_two = Track(
+            track_id=31,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((785, 760, 800, 775), 0.85, 32, "sports ball", frame_index=40),
+            ],
+            start_frame=40,
+            end_frame=40,
+        )
+
+        tracker = ByteTrackTracker()
+        tracker.tracks = {
+            1: passer,
+            2: receiver,
+            30: ball_track_one,
+            31: ball_track_two,
+        }
+        tracker.frame_count = 40
+        tracker.current_max_gap = 60
+
+        actions = recognizer.analyze_tracks(tracker, fps=30.0)
+        action_types = [action.action_type for action in actions]
+
+        self.assertIn("pass", action_types)
+        self.assertIn("shoot", action_types)
 
 
 @override_settings(MEDIA_ROOT=tempfile.gettempdir())
@@ -1051,6 +1307,87 @@ class AnalyzeVideoTaskTests(TestCase):
             "full_frame",
         )
         self.assertIn("analyzer", self.video_analysis.detection_results["metadata"])
+
+    @patch("core.tasks.cloud_storage_service.upload_video")
+    @patch("core.video_compression.video_compression_service.compress_video")
+    @patch("core.video_compression.video_compression_service.get_video_info")
+    @patch("core.video_analysis.analyzer.BasketballAnalyzer")
+    def test_analyze_video_persists_action_driven_summary_from_real_result(
+        self,
+        analyzer_cls,
+        get_video_info,
+        compress_video,
+        upload_video,
+    ):
+        get_video_info.return_value = {
+            "duration": 120.0,
+            "resolution": "1920x1080",
+            "file_size_mb": 10,
+        }
+        compress_video.return_value = {
+            "success": False,
+            "error": "skip compression in tests",
+        }
+        upload_video.return_value = {"url": "https://example.com/video.mp4"}
+
+        analyzer = analyzer_cls.return_value
+        analyzer.analyze_video.return_value = True
+        analyzer.get_runtime_metadata.return_value = {
+            "tracking": {"player_tracks": 2},
+            "actions": {"total_actions": 2, "unique_player_count": 2},
+        }
+        analyzer.get_analysis_results.return_value = {
+            "video_info": {
+                "duration": 30.0,
+                "frame_count": 300,
+                "resolution": "1920x1080",
+            },
+            "statistics": {
+                "total_frames_processed": 300,
+                "total_tracks_identified": 2,
+                "total_actions_recognized": 2,
+            },
+            "tracks": [
+                {
+                    "track_id": 46,
+                    "player_name": "Player 46",
+                    "team": "team_a",
+                    "action_counts": {"pass": 1},
+                    "total_distance": 150.0,
+                },
+                {
+                    "track_id": 9,
+                    "player_name": "Player 9",
+                    "team": "team_b",
+                    "field_goal_attempted": 1,
+                    "action_counts": {"shoot": 1},
+                    "total_distance": 180.0,
+                },
+            ],
+            "actions": [
+                {"action_type": "pass", "participants": [46, 9], "passer_id": 46, "receiver_id": 9},
+                {"action_type": "shoot", "participants": [9], "shooter_id": 9},
+            ],
+        }
+
+        success = analyze_video(self.video_analysis.id)
+
+        self.assertTrue(success)
+        self.video_analysis.refresh_from_db()
+        key_insights = " ".join(
+            self.video_analysis.detection_results["analysis_summary"]["key_insights"]
+        )
+        player_highlights = " ".join(
+            self.video_analysis.detection_results["player_highlights"]["summary"]
+        )
+
+        self.assertEqual(self.video_analysis.detection_results["source"], "real")
+        self.assertEqual(self.video_analysis.detection_results["actions_recognized"]["passing"], 1)
+        self.assertEqual(self.video_analysis.detection_results["actions_recognized"]["shooting"], 1)
+        self.assertIn("Player 46在球的转移中承担了更多发起任务", key_insights)
+        self.assertIn("Player 9在当前片段中承担了主要终结尝试", key_insights)
+        self.assertIn("Player 46", player_highlights)
+        self.assertIn("转移", player_highlights)
 
     @patch("core.tasks._generate_simulated_result")
     @patch("core.tasks.cloud_storage_service.upload_video")

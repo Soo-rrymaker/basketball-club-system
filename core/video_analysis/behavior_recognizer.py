@@ -65,11 +65,28 @@ class BehaviorRecognizer:
         self.dribble_distance_threshold = 50  # 像素
         self.rebound_distance_threshold = 100 # 像素
         
-        # 篮筐位置（假设在顶部中间）
-        self.hoop_position = (court_width // 2, 50)
+        # 篮筐位置（默认上下半场各一个）
+        self.hoop_positions = self._build_hoop_positions(court_width, court_height)
+        self.hoop_position = self.hoop_positions[0]
         
         # 存储识别的动作
         self.actions: List[BasketballAction] = []
+
+    def set_court_dimensions(self, court_width: int, court_height: int):
+        """根据真实视频尺寸更新场地与篮筐参考位置。"""
+        self.court_width = court_width
+        self.court_height = court_height
+        self.hoop_positions = self._build_hoop_positions(court_width, court_height)
+        self.hoop_position = self.hoop_positions[0]
+
+    def _build_hoop_positions(self, court_width: int, court_height: int) -> List[Tuple[float, float]]:
+        """构建上下两个半场的篮筐参考位置。"""
+        rim_margin = max(50, int(court_height * 0.08))
+        center_x = court_width / 2
+        return [
+            (center_x, rim_margin),
+            (center_x, max(rim_margin, court_height - rim_margin)),
+        ]
     
     def analyze_tracks(self, tracker: ByteTrackTracker, fps: float = 30.0) -> List[BasketballAction]:
         """
@@ -85,8 +102,8 @@ class BehaviorRecognizer:
         self.actions.clear()
         
         # 获取球员和篮球轨迹
-        player_tracks = tracker.get_player_tracks()
-        ball_tracks = tracker.get_ball_tracks()
+        player_tracks = tracker.get_player_tracks(include_inactive=True)
+        ball_tracks = tracker.get_ball_tracks(include_inactive=True)
         
         if not ball_tracks:
             logger.warning("未检测到篮球轨迹")
@@ -181,9 +198,10 @@ class BehaviorRecognizer:
                         dx = end_pos[0] - start_pos[0]
                         dy = end_pos[1] - start_pos[1]
                         
+                        target_hoop = self._get_nearest_hoop(start_pos)
                         # 计算到篮筐的方向
-                        to_hoop_dx = self.hoop_position[0] - start_pos[0]
-                        to_hoop_dy = self.hoop_position[1] - start_pos[1]
+                        to_hoop_dx = target_hoop[0] - start_pos[0]
+                        to_hoop_dy = target_hoop[1] - start_pos[1]
                         
                         # 计算角度差
                         move_angle = np.degrees(np.arctan2(dy, dx)) % 360
@@ -279,8 +297,8 @@ class BehaviorRecognizer:
             for i in range(1, len(ball_positions) - 1):
                 # 检查是否在篮筐附近
                 distance_to_hoop = np.sqrt(
-                    (ball_positions[i][0] - self.hoop_position[0])**2 +
-                    (ball_positions[i][1] - self.hoop_position[1])**2
+                    (ball_positions[i][0] - self._get_nearest_hoop(ball_positions[i])[0])**2 +
+                    (ball_positions[i][1] - self._get_nearest_hoop(ball_positions[i])[1])**2
                 )
                 
                 if distance_to_hoop < self.rebound_distance_threshold:
@@ -406,10 +424,10 @@ class BehaviorRecognizer:
             if shot_candidate and len(ball_positions) >= 2:
                 final_position = ball_positions[-1]
                 distance_to_hoop = np.sqrt(
-                    (final_position[0] - self.hoop_position[0]) ** 2 +
-                    (final_position[1] - self.hoop_position[1]) ** 2
+                    (final_position[0] - self._get_nearest_hoop(final_position)[0]) ** 2 +
+                    (final_position[1] - self._get_nearest_hoop(final_position)[1]) ** 2
                 )
-                if distance_to_hoop < self.rebound_distance_threshold * 1.2:
+                if distance_to_hoop < self._get_sparse_shoot_distance_threshold():
                     inferred_actions.append(
                         BasketballAction(
                             action_type='shoot',
@@ -423,7 +441,184 @@ class BehaviorRecognizer:
                         )
                     )
 
+        if inferred_actions:
+            return inferred_actions
+
+        fragmented_observations = self._collect_fragmented_ball_observations(ball_tracks)
+        if len(fragmented_observations) < 2:
+            return inferred_actions
+
+        possessions = []
+        for observation in fragmented_observations:
+            owner = self._find_nearest_player(
+                player_tracks,
+                observation["position"],
+                observation["frame"],
+                max_distance=320,
+            )
+            if owner is None:
+                continue
+
+            possessions.append(
+                {
+                    "player_id": owner.track_id,
+                    "track_id": observation["track_id"],
+                    "frame": observation["frame"],
+                    "position": observation["position"],
+                }
+            )
+
+        for index in range(1, len(possessions)):
+            previous = possessions[index - 1]
+            current = possessions[index]
+
+            if current["frame"] <= previous["frame"]:
+                continue
+
+            if previous["player_id"] != current["player_id"]:
+                travel_distance = np.sqrt(
+                    (current["position"][0] - previous["position"][0]) ** 2 +
+                    (current["position"][1] - previous["position"][1]) ** 2
+                )
+                if travel_distance >= self.pass_distance_threshold * 0.35:
+                    inferred_actions.append(
+                        BasketballAction(
+                            action_type='pass',
+                            start_frame=previous["frame"],
+                            end_frame=current["frame"],
+                            confidence=0.28,
+                            participants=[previous["player_id"], current["player_id"]],
+                            ball_track_id=previous["track_id"],
+                            passer_id=previous["player_id"],
+                            receiver_id=current["player_id"],
+                            position=previous["position"],
+                        )
+                    )
+
+                previous_distance_to_hoop = self._get_distance_to_nearest_hoop(previous["position"])
+                current_distance_to_hoop = self._get_distance_to_nearest_hoop(current["position"])
+                passer_track = self._find_track_by_id(player_tracks, previous["player_id"])
+                passer_position = (
+                    passer_track.get_position_at_frame(previous["frame"])
+                    if passer_track is not None
+                    else None
+                )
+                passer_distance_to_hoop = (
+                    self._get_distance_to_nearest_hoop(passer_position)
+                    if passer_position is not None
+                    else previous_distance_to_hoop
+                )
+                receiver_track = self._find_track_by_id(player_tracks, current["player_id"])
+                receiver_position = (
+                    receiver_track.get_position_at_frame(current["frame"])
+                    if receiver_track is not None
+                    else None
+                )
+                receiver_distance_to_hoop = (
+                    self._get_distance_to_nearest_hoop(receiver_position)
+                    if receiver_position is not None
+                    else current_distance_to_hoop
+                )
+
+                moved_toward_hoop = (
+                    previous_distance_to_hoop - current_distance_to_hoop
+                    >= max(self.pass_distance_threshold, self.court_height * 0.18)
+                )
+                receiver_has_better_shot_window = (
+                    receiver_distance_to_hoop
+                    <= max(current_distance_to_hoop + 100, passer_distance_to_hoop * 0.8)
+                )
+
+                if moved_toward_hoop and receiver_has_better_shot_window:
+                    inferred_actions.append(
+                        BasketballAction(
+                            action_type='shoot',
+                            start_frame=current["frame"],
+                            end_frame=current["frame"],
+                            confidence=0.22,
+                            participants=[current["player_id"]],
+                            ball_track_id=current["track_id"],
+                            shooter_id=current["player_id"],
+                            position=current["position"],
+                        )
+                    )
+
+            distance_to_hoop = self._get_distance_to_nearest_hoop(current["position"])
+            receiver_track = self._find_track_by_id(player_tracks, current["player_id"])
+            receiver_position = (
+                receiver_track.get_position_at_frame(current["frame"])
+                if receiver_track is not None
+                else None
+            )
+            receiver_distance_to_hoop = (
+                self._get_distance_to_nearest_hoop(receiver_position)
+                if receiver_position is not None
+                else float("inf")
+            )
+            if (
+                distance_to_hoop < self._get_sparse_shoot_distance_threshold()
+                or receiver_distance_to_hoop < self._get_sparse_shoot_distance_threshold() * 1.1
+            ):
+                inferred_actions.append(
+                    BasketballAction(
+                        action_type='shoot',
+                        start_frame=previous["frame"],
+                        end_frame=current["frame"],
+                        confidence=0.24,
+                        participants=[previous["player_id"]],
+                        ball_track_id=current["track_id"],
+                        shooter_id=previous["player_id"],
+                        position=previous["position"],
+                    )
+                )
+                break
+
         return inferred_actions
+
+    def _collect_fragmented_ball_observations(self, ball_tracks: List[Track]) -> List[Dict]:
+        """将多个单点/短片段篮球轨迹整理成按时间排序的弱观测序列。"""
+        observations: List[Dict] = []
+
+        for ball_track in ball_tracks:
+            for frame, position in zip(ball_track.get_frames(), ball_track.get_trajectory()):
+                observations.append(
+                    {
+                        "track_id": ball_track.track_id,
+                        "frame": frame,
+                        "position": position,
+                    }
+                )
+
+        observations.sort(key=lambda item: item["frame"])
+        return observations
+
+    def _find_track_by_id(self, tracks: List[Track], track_id: int) -> Optional[Track]:
+        """按轨迹 ID 查找轨迹。"""
+        for track in tracks:
+            if track.track_id == track_id:
+                return track
+        return None
+
+    def _get_nearest_hoop(self, position: Tuple[float, float]) -> Tuple[float, float]:
+        """获取距离当前位置最近的篮筐。"""
+        return min(
+            self.hoop_positions,
+            key=lambda hoop: np.sqrt((position[0] - hoop[0]) ** 2 + (position[1] - hoop[1]) ** 2),
+        )
+
+    def _get_distance_to_nearest_hoop(self, position: Tuple[float, float]) -> float:
+        """计算到最近篮筐的距离。"""
+        nearest_hoop = self._get_nearest_hoop(position)
+        return float(
+            np.sqrt(
+                (position[0] - nearest_hoop[0]) ** 2 +
+                (position[1] - nearest_hoop[1]) ** 2
+            )
+        )
+
+    def _get_sparse_shoot_distance_threshold(self) -> float:
+        """稀疏轨迹下使用更宽松的投篮候选距离阈值。"""
+        return max(self.rebound_distance_threshold * 1.35, self.court_height * 0.22)
     
     def _calculate_speeds(self, positions: List[Tuple[float, float]], 
                          frames: List[int], fps: float) -> List[float]:

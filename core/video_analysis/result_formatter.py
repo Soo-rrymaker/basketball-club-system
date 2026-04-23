@@ -137,7 +137,9 @@ def format_player_stats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """从轨迹结果构建前端兼容的球员统计列表。"""
     player_stats: List[Dict[str, Any]] = []
 
-    for index, track in enumerate(tracks[:10]):
+    prioritized_tracks = sorted(tracks, key=_build_track_priority, reverse=True)
+
+    for index, track in enumerate(prioritized_tracks[:10]):
         if not isinstance(track, dict):
             continue
         player_number = _safe_int(track.get("track_id") or track.get("id") or index + 1)
@@ -165,6 +167,15 @@ def format_player_stats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         average_speed = round(_safe_float(track.get("average_speed")), 2)
         max_speed = round(_safe_float(track.get("max_speed")), 2)
         total_distance = round(_safe_float(track.get("total_distance")), 2)
+        raw_action_counts = track.get("action_counts") if isinstance(track.get("action_counts"), dict) else {}
+        action_counts = {
+            "pass": _safe_int(raw_action_counts.get("pass")),
+            "shoot": _safe_int(raw_action_counts.get("shoot")),
+            "dribble": _safe_int(raw_action_counts.get("dribble")),
+            "rebound": _safe_int(raw_action_counts.get("rebound")),
+            "steal": _safe_int(raw_action_counts.get("steal")),
+            "block": _safe_int(raw_action_counts.get("block")),
+        }
 
         player_stats.append(
             {
@@ -187,6 +198,7 @@ def format_player_stats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "average_speed": average_speed,
                 "max_speed": max_speed,
                 "total_distance": total_distance,
+                "action_counts": action_counts,
             }
         )
 
@@ -294,6 +306,15 @@ def format_analysis_summary(
                 f"{top_rebounder.get('player_name', '该球员')}在篮板保护上表现突出，拿到 "
                 f"{_safe_int(top_rebounder.get('rebounds'))} 个篮板。"
             )
+        elif actions_recognized.get("shooting", 0) > 0:
+            top_shooter = max(
+                player_stats,
+                key=lambda item: _safe_int((item.get("action_counts") or {}).get("shoot")),
+            )
+            if _safe_int((top_shooter.get("action_counts") or {}).get("shoot")) > 0:
+                key_insights.append(
+                    f"{top_shooter.get('player_name', '该球员')}在当前片段中承担了主要终结尝试。"
+                )
         elif sum(_safe_int(item.get("points")) for item in player_stats) == 0:
             top_mover = max(player_stats, key=lambda item: _safe_float(item.get("total_distance")))
             if _safe_float(top_mover.get("total_distance")) > 0:
@@ -336,6 +357,15 @@ def format_analysis_summary(
         key_insights.append("片段中识别到较明显的传球配合。")
         if actions_recognized.get("passing", 0) >= max(2, actions_recognized.get("shooting", 0)):
             key_insights.append("球的转移是当前回合推进的重要组成部分。")
+        top_passer = max(
+            player_stats,
+            key=lambda item: _safe_int((item.get("action_counts") or {}).get("pass")),
+            default={},
+        )
+        if _safe_int((top_passer.get("action_counts") or {}).get("pass")) > 0:
+            key_insights.append(
+                f"{top_passer.get('player_name', '该球员')}在球的转移中承担了更多发起任务。"
+            )
         recommendations.append("建议结合空间和传导效率继续优化球的转移。")
     if actions_recognized.get("dribbling", 0) > 0:
         key_insights.append("片段中运球发起和持球处理较为频繁。")
@@ -425,8 +455,21 @@ def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, An
             "summary": [],
         }
 
-    top_scorer = max(player_stats, key=lambda item: _safe_int(item.get("points")))
-    top_playmaker = max(player_stats, key=lambda item: _safe_int(item.get("assists")))
+    top_scorer = max(
+        player_stats,
+        key=lambda item: (
+            _safe_int(item.get("points")),
+            _safe_int((item.get("action_counts") or {}).get("shoot")),
+            _safe_int(item.get("field_goal_attempted")),
+        ),
+    )
+    top_playmaker = max(
+        player_stats,
+        key=lambda item: (
+            _safe_int(item.get("assists")),
+            _safe_int((item.get("action_counts") or {}).get("pass")),
+        ),
+    )
     top_rebounder = max(player_stats, key=lambda item: _safe_int(item.get("rebounds")))
     top_defender = max(
         player_stats,
@@ -444,10 +487,18 @@ def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, An
             f"{top_playmaker.get('player_name', '该球员')}承担了更多组织任务，送出 "
             f"{_safe_int(top_playmaker.get('assists'))} 次助攻。"
         )
+    elif _safe_int((top_playmaker.get("action_counts") or {}).get("pass")) > 0:
+        summary.append(
+            f"{top_playmaker.get('player_name', '该球员')}在球的转移与发起上表现较为主动。"
+        )
     if _safe_int(top_rebounder.get("rebounds")) > 0:
         summary.append(
             f"{top_rebounder.get('player_name', '该球员')}在篮板端更具影响力，拿到 "
             f"{_safe_int(top_rebounder.get('rebounds'))} 个篮板。"
+        )
+    elif _safe_int((top_scorer.get("action_counts") or {}).get("shoot")) > 0:
+        summary.append(
+            f"{top_scorer.get('player_name', '该球员')}在终结环节中承担了主要出手尝试。"
         )
     elif _safe_float(top_rebounder.get("total_distance")) > 0:
         summary.append(
@@ -597,6 +648,14 @@ def _normalize_player_stats(player_stats: Any) -> List[Dict[str, Any]]:
                 "average_speed": round(_safe_float(item.get("average_speed")), 2),
                 "max_speed": round(_safe_float(item.get("max_speed")), 2),
                 "total_distance": round(_safe_float(item.get("total_distance")), 2),
+                "action_counts": {
+                    "pass": _safe_int((item.get("action_counts") or {}).get("pass")),
+                    "shoot": _safe_int((item.get("action_counts") or {}).get("shoot")),
+                    "dribble": _safe_int((item.get("action_counts") or {}).get("dribble")),
+                    "rebound": _safe_int((item.get("action_counts") or {}).get("rebound")),
+                    "steal": _safe_int((item.get("action_counts") or {}).get("steal")),
+                    "block": _safe_int((item.get("action_counts") or {}).get("block")),
+                },
             }
         )
 
@@ -627,6 +686,21 @@ def _normalize_team_stats(team_stats: Any) -> Dict[str, Dict[str, Any]]:
 def _determine_team_from_track(track: Dict[str, Any], index: int) -> str:
     track_id = _safe_int(track.get("track_id") or track.get("id") or index + 1)
     return "team_a" if track_id % 2 == 0 else "team_b"
+
+
+def _build_track_priority(track: Dict[str, Any]) -> tuple:
+    action_counts = track.get("action_counts") if isinstance(track.get("action_counts"), dict) else {}
+    return (
+        _safe_int(track.get("points")),
+        _safe_int(track.get("assists")),
+        _safe_int(track.get("rebounds")),
+        _safe_int(action_counts.get("shoot")),
+        _safe_int(action_counts.get("pass")),
+        _safe_int(action_counts.get("dribble")),
+        _safe_int(track.get("field_goal_attempted")),
+        round(_safe_float(track.get("total_distance")), 2),
+        _safe_int(track.get("track_id") or track.get("id")),
+    )
 
 
 def _safe_int(value: Any) -> int:

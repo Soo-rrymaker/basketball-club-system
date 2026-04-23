@@ -177,6 +177,7 @@ class BasketballAnalyzer:
             # 获取视频信息
             self.video_info = self.video_processor.get_video_info()
             logger.info(f"视频信息: {self.video_info}")
+            self._sync_component_dimensions_with_video()
             
             # 重置分析状态
             self._reset_analysis()
@@ -233,7 +234,7 @@ class BasketballAnalyzer:
                     filtered_detections = self.detector.filter_detections(detections)
                     
                     # 更新跟踪器
-                    updated_tracks = self.tracker.update(filtered_detections)
+                    updated_tracks = self.tracker.update(filtered_detections, frame_index=frame_idx)
                     
                     # 保存检测结果
                     self.all_detections[frame_idx] = filtered_detections
@@ -258,12 +259,12 @@ class BasketballAnalyzer:
             self.video_processor.close()
             
             # 获取所有轨迹
-            self.all_tracks = self.tracker.get_active_tracks()
+            self.all_tracks = self.tracker.get_active_tracks(include_inactive=True)
             logger.info(
                 "基础检测完成: detections=%s, tracks=%s, player_tracks=%s",
                 len(self.all_detections),
                 len(self.all_tracks),
-                len(self.tracker.get_player_tracks()) if self.tracker else 0,
+                len(self.tracker.get_player_tracks(include_inactive=True)) if self.tracker else 0,
             )
 
             if not self._has_valid_base_results():
@@ -326,6 +327,7 @@ class BasketballAnalyzer:
             # 获取视频信息
             self.video_info = self.video_processor.get_video_info()
             fps = self.video_info['fps']
+            self._sync_component_dimensions_with_video()
             
             # 重置分析状态
             self._reset_analysis()
@@ -350,7 +352,7 @@ class BasketballAnalyzer:
                 filtered_detections = self.detector.filter_detections(detections)
                 
                 # 更新跟踪器
-                updated_tracks = self.tracker.update(filtered_detections)
+                updated_tracks = self.tracker.update(filtered_detections, frame_index=frame_index)
                 
                 # 保存检测结果
                 self.all_detections[frame_index] = filtered_detections
@@ -402,7 +404,7 @@ class BasketballAnalyzer:
             self.video_processor.close()
             
             # 最终分析
-            self.all_tracks = self.tracker.get_active_tracks()
+            self.all_tracks = self.tracker.get_active_tracks(include_inactive=True)
             self.all_actions = self.behavior_recognizer.analyze_tracks(self.tracker, fps)
             self.all_tactics = self.tactic_recognizer.analyze_tracks_and_actions(
                 self.tracker, self.all_actions, fps
@@ -437,6 +439,32 @@ class BasketballAnalyzer:
             self.behavior_recognizer.clear_actions()
         if self.tactic_recognizer:
             self.tactic_recognizer.clear_tactics()
+
+    def _sync_component_dimensions_with_video(self):
+        """将真实视频尺寸同步给后续依赖空间位置的组件。"""
+        if not self.video_info:
+            return
+
+        width = int(self.video_info.get('width') or 0)
+        height = int(self.video_info.get('height') or 0)
+        if width <= 0 or height <= 0:
+            return
+
+        if self.behavior_recognizer and hasattr(self.behavior_recognizer, "set_court_dimensions"):
+            self.behavior_recognizer.set_court_dimensions(width, height)
+        if self.tactic_recognizer:
+            self._try_set_component_dimension(self.tactic_recognizer, "court_width", width)
+            self._try_set_component_dimension(self.tactic_recognizer, "court_height", height)
+        if self.visualizer:
+            self._try_set_component_dimension(self.visualizer, "court_width", width)
+            self._try_set_component_dimension(self.visualizer, "court_height", height)
+
+    def _try_set_component_dimension(self, component, attribute: str, value: int):
+        """尽量同步组件尺寸，但不破坏测试 stub 或只读对象。"""
+        try:
+            setattr(component, attribute, value)
+        except (AttributeError, TypeError):
+            return
 
     def _run_behavior_recognition(self, fps: float):
         """安全执行动作识别，失败时保留基础检测结果。"""
@@ -489,7 +517,7 @@ class BasketballAnalyzer:
         if not self.all_detections:
             return False
 
-        player_tracks = self.tracker.get_player_tracks() if self.tracker else []
+        player_tracks = self.tracker.get_player_tracks(include_inactive=True) if self.tracker else []
         if player_tracks:
             return True
 
@@ -501,7 +529,7 @@ class BasketballAnalyzer:
         if not self.statistics:
             return False
 
-        player_tracks = self.tracker.get_player_tracks() if self.tracker else []
+        player_tracks = self.tracker.get_player_tracks(include_inactive=True) if self.tracker else []
         if player_tracks:
             return True
 
@@ -551,7 +579,7 @@ class BasketballAnalyzer:
 
             for frame_idx, detections in batch_detections.items():
                 filtered_detections = self.detector.filter_detections(detections)
-                self.tracker.update(filtered_detections)
+                self.tracker.update(filtered_detections, frame_index=frame_idx)
                 self.all_detections[frame_idx] = filtered_detections
 
             self.adaptive_sampled_frame_count += len(valid_indices)
@@ -604,7 +632,7 @@ class BasketballAnalyzer:
         
         # 跟踪统计
         tracking_stats = self.tracker.get_track_statistics()
-        player_tracks = self.tracker.get_player_tracks()
+        player_tracks = self.tracker.get_player_tracks(include_inactive=True)
         player_track_lengths = [track.get_length() for track in player_tracks]
         latest_confidences = [
             track.get_latest_detection().confidence
@@ -842,8 +870,8 @@ class BasketballAnalyzer:
     
     def get_analysis_results(self) -> Dict:
         """获取分析结果"""
-        player_tracks = self.tracker.get_player_tracks() if self.tracker else []
-        ball_tracks = self.tracker.get_ball_tracks() if self.tracker else []
+        player_tracks = self.tracker.get_player_tracks(include_inactive=True) if self.tracker else []
+        ball_tracks = self.tracker.get_ball_tracks(include_inactive=True) if self.tracker else []
 
         return {
             'video_info': self.video_info,

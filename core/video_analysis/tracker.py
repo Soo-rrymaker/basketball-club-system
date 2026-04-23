@@ -120,8 +120,9 @@ class ByteTrackTracker:
         self.tracks: Dict[int, Track] = {}  # track_id -> Track
         self.next_track_id = 1
         self.frame_count = 0
+        self.current_max_gap = max_age
     
-    def update(self, detections: List[Detection]) -> List[Track]:
+    def update(self, detections: List[Detection], frame_index: Optional[int] = None) -> List[Track]:
         """
         更新跟踪器状态
         
@@ -131,7 +132,11 @@ class ByteTrackTracker:
         Returns:
             List[Track]: 活跃的轨迹列表
         """
-        self.frame_count += 1
+        previous_frame = self.frame_count
+        current_frame = self._resolve_current_frame_index(detections, frame_index)
+        observed_gap = max(1, current_frame - previous_frame) if self.tracks else 1
+        self.current_max_gap = max(self.max_age, observed_gap * 2)
+        self.frame_count = current_frame
         
         # 分离球员和篮球
         player_dets = [d for d in detections if d.class_id == 0]
@@ -141,11 +146,21 @@ class ByteTrackTracker:
         updated_tracks = []
         
         # 跟踪球员
-        player_tracks = self._update_for_class(player_dets, class_id=0)
+        player_tracks = self._update_for_class(
+            player_dets,
+            class_id=0,
+            current_frame=current_frame,
+            max_gap=self.current_max_gap,
+        )
         updated_tracks.extend(player_tracks)
         
         # 跟踪篮球
-        ball_tracks = self._update_for_class(ball_dets, class_id=32)
+        ball_tracks = self._update_for_class(
+            ball_dets,
+            class_id=32,
+            current_frame=current_frame,
+            max_gap=self.current_max_gap,
+        )
         updated_tracks.extend(ball_tracks)
         
         # 清理过期的轨迹
@@ -153,7 +168,13 @@ class ByteTrackTracker:
         
         return updated_tracks
     
-    def _update_for_class(self, detections: List[Detection], class_id: int) -> List[Track]:
+    def _update_for_class(
+        self,
+        detections: List[Detection],
+        class_id: int,
+        current_frame: int,
+        max_gap: int,
+    ) -> List[Track]:
         """更新特定类别的跟踪"""
         if not detections:
             # 没有检测，更新现有轨迹状态
@@ -166,7 +187,7 @@ class ByteTrackTracker:
         # 获取该类别的活跃轨迹
         active_tracks = [
             track for track in self.tracks.values() 
-            if track.class_id == class_id and track.is_active(self.frame_count)
+            if track.class_id == class_id and track.is_active(current_frame, max_gap)
         ]
         
         if not active_tracks and not detections:
@@ -187,7 +208,7 @@ class ByteTrackTracker:
             
             # 添加检测到轨迹
             track.detections.append(detection)
-            track.end_frame = self.frame_count
+            track.end_frame = detection.frame_index
         
         # 为未匹配的检测创建新轨迹
         for det_idx in unmatched_detections:
@@ -202,7 +223,19 @@ class ByteTrackTracker:
         
         # 返回更新后的活跃轨迹
         return [track for track in self.tracks.values() 
-                if track.class_id == class_id and track.is_active(self.frame_count)]
+                if track.class_id == class_id and track.is_active(current_frame, max_gap)]
+
+    def _resolve_current_frame_index(
+        self,
+        detections: List[Detection],
+        frame_index: Optional[int] = None,
+    ) -> int:
+        """解析当前更新对应的真实帧号。"""
+        if frame_index is not None:
+            return int(frame_index)
+        if detections:
+            return int(max(detection.frame_index for detection in detections))
+        return self.frame_count + 1
     
     def _compute_iou_matrix(self, detections: List[Detection], tracks: List[Track]) -> np.ndarray:
         """计算检测和轨迹之间的IOU矩阵"""
@@ -281,8 +314,8 @@ class ByteTrackTracker:
             class_id=detection.class_id,
             class_name=detection.class_name,
             detections=[detection],
-            start_frame=self.frame_count,
-            end_frame=self.frame_count
+            start_frame=detection.frame_index,
+            end_frame=detection.frame_index
         )
         
         logger.info(f"创建新轨迹: ID={track_id}, 类别={detection.class_name}")
@@ -290,33 +323,35 @@ class ByteTrackTracker:
     
     def _cleanup_old_tracks(self):
         """清理过期的轨迹"""
-        tracks_to_remove = []
-        
-        for track_id, track in self.tracks.items():
-            if not track.is_active(self.frame_count, self.max_age):
-                tracks_to_remove.append(track_id)
-        
-        for track_id in tracks_to_remove:
-            logger.info(f"移除过期轨迹: ID={track_id}, 长度={track.get_length()}")
-            del self.tracks[track_id]
+        # 保留历史轨迹片段，避免稀疏采样场景下丢失已结束的运动信息。
+        return
     
-    def get_active_tracks(self) -> List[Track]:
+    def get_active_tracks(self, include_inactive: bool = False) -> List[Track]:
         """获取所有活跃轨迹"""
-        return [track for track in self.tracks.values() 
-                if track.is_active(self.frame_count)]
+        if include_inactive:
+            return list(self.tracks.values())
+        return [
+            track for track in self.tracks.values()
+            if track.is_active(self.frame_count, self.current_max_gap)
+        ]
     
-    def get_tracks_by_class(self, class_id: int) -> List[Track]:
+    def get_tracks_by_class(self, class_id: int, include_inactive: bool = False) -> List[Track]:
         """获取指定类别的轨迹"""
-        return [track for track in self.tracks.values() 
-                if track.class_id == class_id and track.is_active(self.frame_count)]
+        tracks = [track for track in self.tracks.values() if track.class_id == class_id]
+        if include_inactive:
+            return tracks
+        return [
+            track for track in tracks
+            if track.is_active(self.frame_count, self.current_max_gap)
+        ]
     
-    def get_player_tracks(self) -> List[Track]:
+    def get_player_tracks(self, include_inactive: bool = False) -> List[Track]:
         """获取球员轨迹"""
-        return self.get_tracks_by_class(0)
+        return self.get_tracks_by_class(0, include_inactive=include_inactive)
     
-    def get_ball_tracks(self) -> List[Track]:
+    def get_ball_tracks(self, include_inactive: bool = False) -> List[Track]:
         """获取篮球轨迹"""
-        return self.get_tracks_by_class(32)
+        return self.get_tracks_by_class(32, include_inactive=include_inactive)
     
     def get_track_statistics(self) -> Dict:
         """获取跟踪统计信息"""
@@ -329,7 +364,8 @@ class ByteTrackTracker:
             'active_tracks': len(active_tracks),
             'player_tracks': len(player_tracks),
             'ball_tracks': len(ball_tracks),
-            'frame_count': self.frame_count
+            'frame_count': self.frame_count,
+            'current_max_gap': self.current_max_gap,
         }
     
     def reset(self):
@@ -337,6 +373,7 @@ class ByteTrackTracker:
         self.tracks.clear()
         self.next_track_id = 1
         self.frame_count = 0
+        self.current_max_gap = self.max_age
         logger.info("跟踪器已重置")
 
 
