@@ -157,10 +157,14 @@ def format_player_stats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if team not in {"team_a", "team_b"}:
             team = _determine_team_from_track(track, index)
 
-        rebounds = _safe_int(track.get("rebounds")) or max(1, player_number % 10)
-        assists = _safe_int(track.get("assists")) or max(1, player_number % 5)
-        steals = _safe_int(track.get("steals")) or max(0, player_number % 3)
-        blocks = _safe_int(track.get("blocks")) or max(0, player_number % 2)
+        rebounds = _safe_int(track.get("rebounds"))
+        assists = _safe_int(track.get("assists"))
+        steals = _safe_int(track.get("steals"))
+        blocks = _safe_int(track.get("blocks"))
+        trajectory_points = _safe_int(track.get("trajectory_points"))
+        average_speed = round(_safe_float(track.get("average_speed")), 2)
+        max_speed = round(_safe_float(track.get("max_speed")), 2)
+        total_distance = round(_safe_float(track.get("total_distance")), 2)
 
         player_stats.append(
             {
@@ -179,6 +183,10 @@ def format_player_stats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "free_throw_made": free_throw_made,
                 "free_throw_attempted": free_throw_attempted,
                 "field_goal_percentage": _calculate_ratio(field_goal_made, field_goal_attempted),
+                "trajectory_points": trajectory_points,
+                "average_speed": average_speed,
+                "max_speed": max_speed,
+                "total_distance": total_distance,
             }
         )
 
@@ -286,6 +294,13 @@ def format_analysis_summary(
                 f"{top_rebounder.get('player_name', '该球员')}在篮板保护上表现突出，拿到 "
                 f"{_safe_int(top_rebounder.get('rebounds'))} 个篮板。"
             )
+        elif sum(_safe_int(item.get("points")) for item in player_stats) == 0:
+            top_mover = max(player_stats, key=lambda item: _safe_float(item.get("total_distance")))
+            if _safe_float(top_mover.get("total_distance")) > 0:
+                key_insights.append(
+                    f"{top_mover.get('player_name', '该球员')}在跑动活跃度上更突出，累计移动约 "
+                    f"{round(_safe_float(top_mover.get('total_distance')), 1)} 像素。"
+                )
 
     team_a = team_stats.get("team_a") or _build_empty_team_stats()
     team_b = team_stats.get("team_b") or _build_empty_team_stats()
@@ -326,6 +341,12 @@ def format_analysis_summary(
         key_insights.append("片段中运球发起和持球处理较为频繁。")
         if actions_recognized.get("dribbling", 0) > actions_recognized.get("passing", 0):
             recommendations.append("建议在持球创造与快速出球之间找到更好的平衡。")
+
+    if action_count == 0 and total_points == 0 and player_stats:
+        average_movement = sum(_safe_float(item.get("total_distance")) for item in player_stats) / max(player_count, 1)
+        if average_movement > 0:
+            key_insights.append("当前片段已完成基础目标检测与轨迹分析，但动作事件识别仍较少。")
+            recommendations.append("建议适当缩小采样间隔或增加连续片段，以提升动作识别密度。")
 
     if not recommendations:
         recommendations.append("建议继续积累更稳定的视频样本，以便进行更深入的分析。")
@@ -427,6 +448,11 @@ def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, An
         summary.append(
             f"{top_rebounder.get('player_name', '该球员')}在篮板端更具影响力，拿到 "
             f"{_safe_int(top_rebounder.get('rebounds'))} 个篮板。"
+        )
+    elif _safe_float(top_rebounder.get("total_distance")) > 0:
+        summary.append(
+            f"{top_rebounder.get('player_name', '该球员')}在当前片段跑动更积极，累计移动约 "
+            f"{round(_safe_float(top_rebounder.get('total_distance')), 1)} 像素。"
         )
 
     defender_score = _safe_int(top_defender.get("steals")) + _safe_int(top_defender.get("blocks"))
@@ -567,6 +593,10 @@ def _normalize_player_stats(player_stats: Any) -> List[Dict[str, Any]]:
                 "free_throw_made": _safe_int(item.get("free_throw_made")),
                 "free_throw_attempted": _safe_int(item.get("free_throw_attempted")),
                 "field_goal_percentage": _safe_float(item.get("field_goal_percentage")),
+                "trajectory_points": _safe_int(item.get("trajectory_points")),
+                "average_speed": round(_safe_float(item.get("average_speed")), 2),
+                "max_speed": round(_safe_float(item.get("max_speed")), 2),
+                "total_distance": round(_safe_float(item.get("total_distance")), 2),
             }
         )
 

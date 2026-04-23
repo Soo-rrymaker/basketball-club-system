@@ -287,6 +287,49 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertIn("Player 3是当前片段的主要得分点", " ".join(result["player_highlights"]["summary"]))
         self.assertEqual(result["player_highlights"]["top_rebounder"]["player_name"], "Player 9")
 
+    def test_format_analysis_result_uses_tracking_activity_when_actions_are_sparse(self):
+        analysis_results = {
+            "statistics": {
+                "player_summaries": [
+                    {
+                        "track_id": 2,
+                        "player_name": "Player 2",
+                        "team": "team_a",
+                        "trajectory_points": 5,
+                        "average_speed": 132.5,
+                        "max_speed": 188.1,
+                        "total_distance": 420.4,
+                    },
+                    {
+                        "track_id": 9,
+                        "player_name": "Player 9",
+                        "team": "team_b",
+                        "trajectory_points": 4,
+                        "average_speed": 88.0,
+                        "max_speed": 120.0,
+                        "total_distance": 210.2,
+                    },
+                ],
+                "tracking_stats": {
+                    "average_latest_confidence": 0.86,
+                    "active_tracks": 2,
+                    "player_tracks": 2,
+                },
+            }
+        }
+
+        result = format_analysis_result(analysis_results)
+        key_insights = " ".join(result["analysis_summary"]["key_insights"])
+        recommendations = " ".join(result["analysis_summary"]["recommendations"])
+        highlight_summary = " ".join(result["player_highlights"]["summary"])
+
+        self.assertEqual(result["action_count"], 0)
+        self.assertEqual(result["player_stats"][0]["rebounds"], 0)
+        self.assertIn("基础目标检测与轨迹分析", key_insights)
+        self.assertIn("Player 2在跑动活跃度上更突出", key_insights)
+        self.assertIn("缩小采样间隔", recommendations)
+        self.assertIn("Player 2在当前片段跑动更积极", highlight_summary)
+
 
 class VideoAnalysisTaskConfigTests(SimpleTestCase):
     def test_build_analyzer_config_uses_full_frame_for_small_videos(self):

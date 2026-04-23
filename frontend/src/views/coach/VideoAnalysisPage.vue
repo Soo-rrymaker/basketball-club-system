@@ -250,6 +250,18 @@
                         <span class="label">处理阶段：</span>
                         <span class="value">{{ getResultStageLabel(getCurrentResultStage()) }}</span>
                       </div>
+                      <div v-if="getCurrentSamplingMode()" class="summary-item">
+                        <span class="label">分析策略：</span>
+                        <span class="value">{{ getSamplingModeLabel(getCurrentSamplingMode()) }}</span>
+                      </div>
+                      <div v-if="getCurrentSamplingFrameInterval()" class="summary-item">
+                        <span class="label">采样间隔：</span>
+                        <span class="value">每 {{ getCurrentSamplingFrameInterval() }} 帧采样一次</span>
+                      </div>
+                      <div v-if="getCurrentSampledFrameCount()" class="summary-item">
+                        <span class="label">实际采样帧数：</span>
+                        <span class="value">{{ getCurrentSampledFrameCount() }} 帧</span>
+                      </div>
                     </el-card>
                   </el-col>
                   <el-col :span="12">
@@ -827,6 +839,18 @@ export default {
       return result.stage || result.metadata?.stage || ''
     },
 
+    getAnalysisMetadata(record) {
+      return this.getDetectionResults(record).metadata || {}
+    },
+
+    getAnalysisPipelineMetadata(record) {
+      return this.getAnalysisMetadata(record).pipeline || {}
+    },
+
+    getAnalysisAnalyzerMetadata(record) {
+      return this.getAnalysisMetadata(record).analyzer || {}
+    },
+
     getCurrentResultSource() {
       return this.getAnalysisResultSource(this.currentAnalysis)
     },
@@ -843,6 +867,18 @@ export default {
       return this.getAnalysisResultStage(this.currentAnalysis)
     },
 
+    getCurrentSamplingMode() {
+      return this.getAnalysisPipelineMetadata(this.currentAnalysis).sampling_mode || ''
+    },
+
+    getCurrentSamplingFrameInterval() {
+      return this.getAnalysisPipelineMetadata(this.currentAnalysis).frame_interval || 0
+    },
+
+    getCurrentSampledFrameCount() {
+      return this.getAnalysisAnalyzerMetadata(this.currentAnalysis).sampling?.sampled_frame_count || 0
+    },
+
     getResultSourceLabel(source) {
       if (source === 'real') return '真实分析结果'
       if (source === 'fallback') return '回退模拟结果'
@@ -853,6 +889,15 @@ export default {
       if (stage === 'completed') return '真实分析完成'
       if (stage === 'fallback_completed') return '已回退并完成'
       return stage || '--'
+    },
+
+    getSamplingModeLabel(mode) {
+      if (mode === 'full_frame') return '全帧分析'
+      if (mode === 'medium_video') return '中视频保守采样'
+      if (mode === 'large_video') return '大视频采样分析'
+      if (mode === 'very_large_video') return '超大视频强采样'
+      if (mode === 'extreme_sampling') return '极限采样分析'
+      return mode || '--'
     },
 
     getResultSourceTagType(source) {
