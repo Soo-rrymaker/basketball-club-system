@@ -7,7 +7,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from .models import Event, Match, VideoAnalysis
-from .tasks import analyze_video
+from .tasks import _build_analyzer_config, analyze_video
 from .video_analysis.analyzer import BasketballAnalyzer
 from .video_analysis.behavior_recognizer import BasketballAction
 from .video_analysis.detector import Detection
@@ -286,6 +286,22 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertTrue(result["team_comparison"]["summary"])
         self.assertIn("Player 3是当前片段的主要得分点", " ".join(result["player_highlights"]["summary"]))
         self.assertEqual(result["player_highlights"]["top_rebounder"]["player_name"], "Player 9")
+
+
+class VideoAnalysisTaskConfigTests(SimpleTestCase):
+    def test_build_analyzer_config_uses_full_frame_for_small_videos(self):
+        config = _build_analyzer_config({"file_size_mb": 50, "duration": 120})
+
+        self.assertEqual(config["video_processor"]["frame_interval"], 1)
+        self.assertEqual(config["analysis"]["batch_size"], 10)
+        self.assertEqual(config["runtime"]["sampling_mode"], "full_frame")
+
+    def test_build_analyzer_config_uses_extreme_sampling_for_huge_videos(self):
+        config = _build_analyzer_config({"file_size_mb": 7600, "duration": 6871})
+
+        self.assertEqual(config["video_processor"]["frame_interval"], 100000)
+        self.assertEqual(config["analysis"]["batch_size"], 2)
+        self.assertEqual(config["runtime"]["sampling_mode"], "extreme_sampling")
 
 
 class BasketballAnalyzerResultTests(SimpleTestCase):
@@ -787,6 +803,10 @@ class AnalyzeVideoTaskTests(TestCase):
 
         self.assertTrue(success)
         self.video_analysis.refresh_from_db()
+        analyzer_cls.assert_called_once()
+        called_config = analyzer_cls.call_args.kwargs["config"]
+        self.assertEqual(called_config["video_processor"]["frame_interval"], 1)
+        self.assertEqual(called_config["runtime"]["sampling_mode"], "full_frame")
         self.assertEqual(self.video_analysis.status, "completed")
         self.assertEqual(self.video_analysis.duration, 96.5)
         self.assertEqual(self.video_analysis.resolution, "1920x1080")
@@ -802,6 +822,10 @@ class AnalyzeVideoTaskTests(TestCase):
         self.assertEqual(
             self.video_analysis.detection_results["metadata"]["pipeline"]["video_analysis_id"],
             self.video_analysis.id,
+        )
+        self.assertEqual(
+            self.video_analysis.detection_results["metadata"]["pipeline"]["sampling_mode"],
+            "full_frame",
         )
         self.assertIn("analyzer", self.video_analysis.detection_results["metadata"])
 
@@ -848,6 +872,7 @@ class AnalyzeVideoTaskTests(TestCase):
 
         self.assertTrue(success)
         self.video_analysis.refresh_from_db()
+        analyzer_cls.assert_called_once()
         self.assertEqual(self.video_analysis.status, "completed")
         self.assertEqual(self.video_analysis.duration, 88.0)
         self.assertEqual(self.video_analysis.resolution, "854x480")
@@ -864,6 +889,10 @@ class AnalyzeVideoTaskTests(TestCase):
         self.assertEqual(
             self.video_analysis.detection_results["metadata"]["pipeline"]["fallback_trigger"],
             "real_analysis_exception_or_invalid_result",
+        )
+        self.assertEqual(
+            self.video_analysis.detection_results["metadata"]["pipeline"]["sampling_mode"],
+            "full_frame",
         )
         self.assertTrue(
             self.video_analysis.detection_results["metadata"]["analyzer"]["degradation"]["behavior_recognition_failed"]
@@ -927,6 +956,7 @@ class AnalyzeVideoTaskTests(TestCase):
 
         self.assertTrue(success)
         self.video_analysis.refresh_from_db()
+        analyzer_cls.assert_called_once()
         self.assertEqual(self.video_analysis.detection_results["source"], "fallback")
         self.assertTrue(self.video_analysis.detection_results["fallback_used"])
         self.assertEqual(self.video_analysis.detection_results["stage"], "fallback_completed")
@@ -938,4 +968,8 @@ class AnalyzeVideoTaskTests(TestCase):
         self.assertEqual(
             self.video_analysis.detection_results["metadata"]["pipeline"]["fallback_trigger"],
             "real_analysis_exception_or_invalid_result",
+        )
+        self.assertEqual(
+            self.video_analysis.detection_results["metadata"]["pipeline"]["sampling_mode"],
+            "full_frame",
         )

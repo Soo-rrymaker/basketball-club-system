@@ -26,6 +26,51 @@ def _make_json_safe(value):
         return [_make_json_safe(item) for item in value]
     return str(value)
 
+
+def _build_analyzer_config(video_info):
+    """根据视频规模生成保守的真实分析配置。"""
+    file_size_mb = float((video_info or {}).get('file_size_mb') or 0)
+    duration = float((video_info or {}).get('duration') or 0)
+
+    frame_interval = 1
+    batch_size = 10
+    sampling_mode = 'full_frame'
+
+    if file_size_mb >= 2000 or duration >= 3600:
+        frame_interval = 100000
+        batch_size = 2
+        sampling_mode = 'extreme_sampling'
+    elif file_size_mb >= 500 or duration >= 1800:
+        frame_interval = 30000
+        batch_size = 2
+        sampling_mode = 'very_large_video'
+    elif file_size_mb >= 200 or duration >= 600:
+        frame_interval = 5000
+        batch_size = 4
+        sampling_mode = 'large_video'
+    elif file_size_mb >= 100 or duration >= 180:
+        frame_interval = 300
+        batch_size = 6
+        sampling_mode = 'medium_video'
+
+    return {
+        'video_processor': {
+            'frame_interval': frame_interval,
+        },
+        'analysis': {
+            'batch_size': batch_size,
+            'save_results': False,
+            'visualize': False,
+            'save_video': False,
+        },
+        'detector': {
+            'device': 'cpu',
+        },
+        'runtime': {
+            'sampling_mode': sampling_mode,
+        },
+    }
+
 def analyze_video(video_analysis_id):
     """
     异步分析视频任务
@@ -99,14 +144,15 @@ def analyze_video(video_analysis_id):
         # 使用实际的视频分析算法
         analyzer_runtime_metadata = {}
         analyzer = None
+        analyzer_config = _build_analyzer_config(video_info)
         try:
             # 导入视频分析模块
             from .video_analysis.analyzer import BasketballAnalyzer
             
-            logger.info("开始实际视频分析...")
+            logger.info("开始实际视频分析，配置: %s", analyzer_config.get('runtime', {}))
             
             # 创建分析器实例
-            analyzer = BasketballAnalyzer()
+            analyzer = BasketballAnalyzer(config=analyzer_config)
             
             # 初始化组件
             analyzer.initialize_components()
@@ -141,6 +187,9 @@ def analyze_video(video_analysis_id):
                         'compression_applied': compression_applied,
                         'cloud_upload_succeeded': cloud_upload_succeeded,
                         'video_path_changed': video_path != video_analysis.video_file.path,
+                        'sampling_mode': analyzer_config.get('runtime', {}).get('sampling_mode'),
+                        'frame_interval': analyzer_config.get('video_processor', {}).get('frame_interval'),
+                        'batch_size': analyzer_config.get('analysis', {}).get('batch_size'),
                     },
                     analyzer_metadata=analyzer_runtime_metadata,
                 )
@@ -199,6 +248,9 @@ def analyze_video(video_analysis_id):
                     'compression_applied': compression_applied,
                     'cloud_upload_succeeded': cloud_upload_succeeded,
                     'video_path_changed': video_path != video_analysis.video_file.path,
+                    'sampling_mode': analyzer_config.get('runtime', {}).get('sampling_mode'),
+                    'frame_interval': analyzer_config.get('video_processor', {}).get('frame_interval'),
+                    'batch_size': analyzer_config.get('analysis', {}).get('batch_size'),
                     'fallback_trigger': 'real_analysis_exception_or_invalid_result',
                 },
                 analyzer_metadata=analyzer_runtime_metadata,
