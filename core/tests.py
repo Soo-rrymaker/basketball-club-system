@@ -30,6 +30,7 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertIn("action_events", result)
         self.assertIn("tactic_events", result)
         self.assertIn("event_timeline", result)
+        self.assertIn("analysis_explanations", result)
         self.assertIn("analysis_summary", result)
         self.assertIn("key_insights", result["analysis_summary"])
         self.assertIn("recommendations", result["analysis_summary"])
@@ -435,6 +436,46 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertEqual(player_9["shot_attempts"], 1)
         self.assertEqual(player_9["action_involvement"], 3)
         self.assertEqual(player_9["tactic_involvement"], 1)
+
+    def test_format_analysis_result_builds_explanation_texts(self):
+        analysis_results = {
+            "tracks": [
+                {
+                    "track_id": 46,
+                    "player_name": "Player 46",
+                    "team": "team_a",
+                    "assists": 1,
+                    "field_goal_attempted": 0,
+                    "action_counts": {"pass": 1},
+                },
+                {
+                    "track_id": 9,
+                    "player_name": "Player 9",
+                    "team": "team_b",
+                    "field_goal_attempted": 1,
+                    "action_counts": {"shoot": 1, "dribble": 1},
+                },
+            ],
+            "actions": [
+                {"action_type": "pass", "participants": [46, 9], "passer_id": 46, "receiver_id": 9},
+                {"action_type": "shoot", "participants": [9], "shooter_id": 9},
+                {"action_type": "dribble", "participants": [9]},
+            ],
+            "tactics": [
+                {"tactic_type": "fast_break", "participants": [46, 9]},
+            ],
+        }
+
+        result = format_analysis_result(analysis_results)
+        tactic_reasons = result["analysis_explanations"]["tactic_reasons"]
+        player_role_reasons = result["analysis_explanations"]["player_role_reasons"]
+
+        self.assertTrue(tactic_reasons)
+        self.assertTrue(player_role_reasons)
+        self.assertIn("为何判断为 fast_break", tactic_reasons[0]["label"])
+        self.assertIn("Player 46", tactic_reasons[0]["reason"])
+        self.assertIn("Player 9", tactic_reasons[0]["reason"])
+        self.assertIn("为何判断为主要组织点", player_role_reasons[0]["label"])
 
     def test_format_analysis_result_surfaces_isolation_ball_handler_summary(self):
         analysis_results = {

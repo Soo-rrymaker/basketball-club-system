@@ -30,6 +30,10 @@ def build_default_result() -> Dict[str, Any]:
         "action_events": [],
         "tactic_events": [],
         "event_timeline": [],
+        "analysis_explanations": {
+            "tactic_reasons": [],
+            "player_role_reasons": [],
+        },
         "analysis_summary": {
             "key_insights": [],
             "recommendations": [],
@@ -90,6 +94,11 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     )
     action_events = format_action_events(actions, video_info)
     tactic_events = format_tactic_events(tactics, video_info)
+    analysis_explanations = build_analysis_explanations(
+        player_stats=player_stats,
+        actions_recognized=actions_recognized,
+        tactics_recognized=tactics_recognized,
+    )
     analysis_summary = format_analysis_summary(
         player_stats=player_stats,
         team_stats=team_stats,
@@ -109,6 +118,7 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     result["action_events"] = action_events
     result["tactic_events"] = tactic_events
     result["event_timeline"] = build_event_timeline(action_events, tactic_events)
+    result["analysis_explanations"] = analysis_explanations
     result["analysis_summary"] = analysis_summary
     result["team_comparison"] = team_comparison
     result["player_highlights"] = player_highlights
@@ -481,6 +491,100 @@ def build_event_timeline(
             str(item.get("event_type") or ""),
         ),
     )
+
+
+def build_analysis_explanations(
+    player_stats: List[Dict[str, Any]],
+    actions_recognized: Dict[str, int],
+    tactics_recognized: Dict[str, int],
+) -> Dict[str, List[Dict[str, str]]]:
+    """生成结构化解释文本，说明为什么会得出当前判断。"""
+    tactic_reasons: List[Dict[str, str]] = []
+    player_role_reasons: List[Dict[str, str]] = []
+
+    top_passer = max(
+        player_stats,
+        key=lambda item: _safe_int(item.get("pass_initiations")) + _safe_int(item.get("assists")),
+        default={},
+    )
+    top_shooter = max(
+        player_stats,
+        key=lambda item: _safe_int(item.get("shot_attempts")) + _safe_int((item.get("action_counts") or {}).get("shoot")),
+        default={},
+    )
+    top_ball_handler = max(
+        player_stats,
+        key=lambda item: _safe_int(item.get("ball_advances")) + _safe_int((item.get("action_counts") or {}).get("dribble")),
+        default={},
+    )
+
+    if tactics_recognized.get("fast_break", 0) > 0:
+        tactic_reasons.append(
+            {
+                "label": "为何判断为 fast_break",
+                "reason": (
+                    f"当前片段识别到传球后快速衔接出手，并且由"
+                    f"{top_passer.get('player_name', '发起球员')}发起推进、"
+                    f"{top_shooter.get('player_name', '终结球员')}完成终结，符合快攻推进的短时序特征。"
+                ),
+            }
+        )
+    if tactics_recognized.get("isolation", 0) > 0:
+        tactic_reasons.append(
+            {
+                "label": "为何判断为 isolation",
+                "reason": (
+                    f"{top_ball_handler.get('player_name', '持球球员')}在片段中承担了更多持球推进，"
+                    "并在短时间内持续主导进攻处理，因此被解释为单打发起。"
+                ),
+            }
+        )
+    if tactics_recognized.get("pick_and_roll", 0) > 0:
+        tactic_reasons.append(
+            {
+                "label": "为何判断为 pick_and_roll",
+                "reason": "当前片段中同时出现持球推进与配合推进特征，系统据此给出挡拆候选判断。"
+            }
+        )
+
+    if _safe_int(top_passer.get("pass_initiations")) > 0 or _safe_int(top_passer.get("assists")) > 0:
+        player_role_reasons.append(
+            {
+                "label": "为何判断为主要组织点",
+                "reason": (
+                    f"{top_passer.get('player_name', '该球员')}在当前片段中发起了"
+                    f"{_safe_int(top_passer.get('pass_initiations'))}次传球，"
+                    f"并贡献了{_safe_int(top_passer.get('assists'))}次助攻参考，因此被视为主要组织点。"
+                ),
+            }
+        )
+    if _safe_int(top_shooter.get("shot_attempts")) > 0:
+        player_role_reasons.append(
+            {
+                "label": "为何判断为主要终结点",
+                "reason": (
+                    f"{top_shooter.get('player_name', '该球员')}在当前片段中承担了"
+                    f"{_safe_int(top_shooter.get('shot_attempts'))}次出手尝试，"
+                    "因此被视为主要终结点。"
+                ),
+            }
+        )
+    if _safe_int(top_ball_handler.get("ball_advances")) > 0:
+        player_role_reasons.append(
+            {
+                "label": "为何判断为持球推进点",
+                "reason": (
+                    f"{top_ball_handler.get('player_name', '该球员')}在当前片段中承担了"
+                    f"{_safe_int(top_ball_handler.get('ball_advances'))}次持球推进，"
+                    "因此被视为主要持球推进点。"
+                ),
+            }
+        )
+
+    return {
+        "tactic_reasons": tactic_reasons,
+        "player_role_reasons": player_role_reasons,
+    }
 
 
 def format_analysis_summary(

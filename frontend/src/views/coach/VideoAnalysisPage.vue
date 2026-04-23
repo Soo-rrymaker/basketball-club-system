@@ -343,6 +343,43 @@
                   </el-row>
                 </div>
 
+                <div v-if="hasAnalysisExplanations()" class="analysis-summary-section">
+                  <el-row :gutter="20">
+                    <el-col :span="12" v-if="getTacticExplanationItems().length">
+                      <el-card>
+                        <template #header>
+                          <div>战术判断说明</div>
+                        </template>
+                        <div class="explanation-list">
+                          <div
+                            v-for="(item, index) in getTacticExplanationItems()"
+                            :key="`tactic-reason-${index}`"
+                            class="explanation-item">
+                            <div class="explanation-label">{{ item.label }}</div>
+                            <div class="explanation-text">{{ item.reason }}</div>
+                          </div>
+                        </div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="12" v-if="getPlayerRoleExplanationItems().length">
+                      <el-card>
+                        <template #header>
+                          <div>球员角色说明</div>
+                        </template>
+                        <div class="explanation-list">
+                          <div
+                            v-for="(item, index) in getPlayerRoleExplanationItems()"
+                            :key="`player-role-reason-${index}`"
+                            class="explanation-item">
+                            <div class="explanation-label">{{ item.label }}</div>
+                            <div class="explanation-text">{{ item.reason }}</div>
+                          </div>
+                        </div>
+                      </el-card>
+                    </el-col>
+                  </el-row>
+                </div>
+
                 <div v-if="hasTeamComparison()" class="analysis-summary-section">
                   <el-card>
                     <template #header>
@@ -1160,6 +1197,22 @@ export default {
       return this.currentAnalysis?.detection_results?.analysis_summary?.recommendations || []
     },
 
+    getAnalysisExplanations() {
+      return this.currentAnalysis?.detection_results?.analysis_explanations || {}
+    },
+
+    getTacticExplanationItems() {
+      return this.getAnalysisExplanations().tactic_reasons || []
+    },
+
+    getPlayerRoleExplanationItems() {
+      return this.getAnalysisExplanations().player_role_reasons || []
+    },
+
+    hasAnalysisExplanations() {
+      return this.getTacticExplanationItems().length > 0 || this.getPlayerRoleExplanationItems().length > 0
+    },
+
     hasTeamComparison() {
       return this.getTeamComparisonSummary().length > 0
     },
@@ -1421,6 +1474,31 @@ export default {
 
 .analysis-summary-list li + li {
   margin-top: 8px;
+}
+
+.explanation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.explanation-item {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.explanation-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 6px;
+}
+
+.explanation-text {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #606266;
 }
 
 .team-comparison-summary {
