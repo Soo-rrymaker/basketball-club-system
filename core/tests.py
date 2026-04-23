@@ -9,6 +9,7 @@ from django.utils import timezone
 from .models import Event, Match, VideoAnalysis
 from .tasks import _build_analyzer_config, _normalize_video_info, analyze_video
 from .video_analysis.analyzer import BasketballAnalyzer
+from .video_analysis.behavior_recognizer import BehaviorRecognizer
 from .video_analysis.behavior_recognizer import BasketballAction
 from .video_analysis.detector import Detection
 from .video_analysis.result_formatter import build_default_result, format_analysis_result
@@ -736,6 +737,114 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
         self.assertEqual(runtime_metadata["sampling"]["frame_interval"], 2)
         self.assertEqual(runtime_metadata["sampling"]["sampled_frame_count"], 3)
 
+    def test_analyze_video_runs_adaptive_resampling_around_dense_frames(self):
+        analyzer = BasketballAnalyzer(
+            config={
+                "video_processor": {"frame_interval": 10},
+                "analysis": {"batch_size": 2, "save_results": False, "visualize": False},
+            }
+        )
+        frame = object()
+        captured_indices = []
+
+        player_detection = Detection((100, 100, 150, 220), 0.9, 0, "person", frame_index=0)
+        dense_detections = [
+            Detection((100 + i * 20, 100, 150 + i * 20, 220), 0.88, 0, "person", frame_index=10)
+            for i in range(4)
+        ]
+        player_track = Track(
+            track_id=7,
+            class_id=0,
+            class_name="person",
+            detections=[player_detection],
+            start_frame=0,
+            end_frame=12,
+        )
+
+        available_frames = {0, 10, 8, 9, 11, 12}
+        analyzer.video_processor = type(
+            "VideoProcessorStub",
+            (),
+            {
+                "video_path": "",
+                "open": lambda self: True,
+                "close": lambda self: None,
+                "get_video_info": lambda self: {
+                    "width": 1280,
+                    "height": 720,
+                    "fps": 30.0,
+                    "duration": 0.5,
+                    "frame_count": 15,
+                    "resolution": "1280x720",
+                },
+                "get_frame": lambda self, frame_index=None: frame if frame_index in available_frames else None,
+            },
+        )()
+        analyzer.detector = type(
+            "DetectorStub",
+            (),
+            {
+                "load_model": lambda self: True,
+                "detect_batch": lambda self, frames, start_frame=0, fps=30.0, frame_indices=None: (
+                    captured_indices.extend(frame_indices or [])
+                    or {
+                        idx: (dense_detections if idx == 10 else [player_detection])
+                        for idx in (frame_indices or [])
+                    }
+                ),
+                "filter_detections": lambda self, detections: detections,
+                "get_detection_statistics": lambda self, all_detections: {
+                    "total_frames": len(all_detections),
+                    "player_detections": sum(len(items) for items in all_detections.values()),
+                    "ball_detections": 0,
+                },
+            },
+        )()
+        analyzer.tracker = type(
+            "TrackerStub",
+            (),
+            {
+                "update": lambda self, detections: [player_track],
+                "get_active_tracks": lambda self: [player_track],
+                "get_player_tracks": lambda self: [player_track],
+                "get_ball_tracks": lambda self: [],
+                "get_track_statistics": lambda self: {
+                    "total_tracks": 1,
+                    "active_tracks": 1,
+                    "player_tracks": 1,
+                    "ball_tracks": 0,
+                    "frame_count": len(captured_indices),
+                },
+                "reset": lambda self: None,
+            },
+        )()
+        analyzer.behavior_recognizer = type(
+            "BehaviorStub",
+            (),
+            {
+                "analyze_tracks": lambda self, tracker, fps: [],
+                "get_action_statistics": lambda self: {"total_actions": 0, "action_counts": {}},
+                "clear_actions": lambda self: None,
+            },
+        )()
+        analyzer.tactic_recognizer = type(
+            "TacticStub",
+            (),
+            {
+                "analyze_tracks_and_actions": lambda self, tracker, actions, fps: [],
+                "clear_tactics": lambda self: None,
+            },
+        )()
+        analyzer.visualizer = object()
+
+        success = analyzer.analyze_video("fake.mp4")
+
+        self.assertTrue(success)
+        self.assertIn(10, captured_indices)
+        self.assertTrue(any(index in {8, 9, 11, 12} for index in captured_indices))
+        runtime_metadata = analyzer.get_runtime_metadata()
+        self.assertGreater(runtime_metadata["sampling"]["adaptive_sampled_frame_count"], 0)
+
 
 class TacticRecognizerTests(SimpleTestCase):
     def test_tactic_recognizer_initializes_required_helpers(self):
@@ -758,6 +867,60 @@ class TacticRecognizerTests(SimpleTestCase):
 
         recognizer.clear_tactics()
         self.assertEqual(recognizer.tactics, [])
+
+
+class BehaviorRecognizerTests(SimpleTestCase):
+    def test_behavior_recognizer_infers_sparse_actions_when_standard_detection_is_empty(self):
+        recognizer = BehaviorRecognizer(court_width=600, court_height=400)
+
+        player_one = Track(
+            track_id=1,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((80, 200, 120, 280), 0.9, 0, "person", frame_index=0),
+                Detection((90, 200, 130, 280), 0.9, 0, "person", frame_index=10),
+            ],
+            start_frame=0,
+            end_frame=10,
+        )
+        player_two = Track(
+            track_id=2,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((180, 200, 220, 280), 0.9, 0, "person", frame_index=30),
+                Detection((190, 200, 230, 280), 0.9, 0, "person", frame_index=40),
+            ],
+            start_frame=30,
+            end_frame=40,
+        )
+        ball_track = Track(
+            track_id=3,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((98, 220, 108, 230), 0.85, 32, "sports ball", frame_index=0),
+                Detection((100, 220, 110, 230), 0.85, 32, "sports ball", frame_index=10),
+                Detection((188, 220, 198, 230), 0.85, 32, "sports ball", frame_index=30),
+                Detection((192, 220, 202, 230), 0.85, 32, "sports ball", frame_index=40),
+            ],
+            start_frame=0,
+            end_frame=40,
+        )
+
+        tracker = ByteTrackTracker()
+        tracker.tracks = {
+            1: player_one,
+            2: player_two,
+            3: ball_track,
+        }
+
+        actions = recognizer.analyze_tracks(tracker, fps=30.0)
+        action_types = [action.action_type for action in actions]
+
+        self.assertIn("dribble", action_types)
+        self.assertIn("pass", action_types)
 
 
 @override_settings(MEDIA_ROOT=tempfile.gettempdir())

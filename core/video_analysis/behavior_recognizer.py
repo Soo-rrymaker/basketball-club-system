@@ -97,6 +97,12 @@ class BehaviorRecognizer:
         self._detect_shots(player_tracks, ball_tracks, fps)
         self._detect_dribbles(player_tracks, ball_tracks, fps)
         self._detect_rebounds(player_tracks, ball_tracks, fps)
+
+        if not self.actions:
+            inferred_actions = self._infer_sparse_actions(player_tracks, ball_tracks, fps)
+            if inferred_actions:
+                self.actions.extend(inferred_actions)
+                logger.info(f"稀疏轨迹兜底推断出 {len(inferred_actions)} 个篮球动作")
         
         # 按开始帧排序
         self.actions.sort(key=lambda a: a.start_frame)
@@ -310,6 +316,114 @@ class BehaviorRecognizer:
                             self.actions.append(action)
                             logger.info(f"检测到篮板: 球员 {rebounder.track_id}, "
                                        f"帧 {ball_frames[i]}")
+
+    def _infer_sparse_actions(
+        self,
+        player_tracks: List[Track],
+        ball_tracks: List[Track],
+        fps: float,
+    ) -> List[BasketballAction]:
+        """当标准识别为空时，基于稀疏轨迹做保守动作推断。"""
+        inferred_actions: List[BasketballAction] = []
+
+        for ball_track in ball_tracks:
+            ball_positions = ball_track.get_trajectory()
+            ball_frames = ball_track.get_frames()
+            if len(ball_positions) < 2 or len(ball_frames) < 2:
+                continue
+
+            possessions = []
+            for frame, position in zip(ball_frames, ball_positions):
+                owner = self._find_nearest_player(
+                    player_tracks,
+                    position,
+                    frame,
+                    max_distance=320,
+                )
+                if owner is None:
+                    continue
+
+                if possessions and possessions[-1]["player_id"] == owner.track_id:
+                    possessions[-1]["end_frame"] = frame
+                    possessions[-1]["observation_count"] += 1
+                    possessions[-1]["last_position"] = position
+                    continue
+
+                possessions.append(
+                    {
+                        "player_id": owner.track_id,
+                        "track_id": ball_track.track_id,
+                        "start_frame": frame,
+                        "end_frame": frame,
+                        "start_position": position,
+                        "last_position": position,
+                        "observation_count": 1,
+                    }
+                )
+
+            for possession in possessions:
+                if possession["observation_count"] >= 2:
+                    inferred_actions.append(
+                        BasketballAction(
+                            action_type='dribble',
+                            start_frame=possession["start_frame"],
+                            end_frame=possession["end_frame"],
+                            confidence=0.35,
+                            participants=[possession["player_id"]],
+                            ball_track_id=possession["track_id"],
+                            position=possession["start_position"],
+                        )
+                    )
+
+            for index in range(1, len(possessions)):
+                previous = possessions[index - 1]
+                current = possessions[index]
+                if previous["player_id"] == current["player_id"]:
+                    continue
+
+                travel_distance = np.sqrt(
+                    (current["start_position"][0] - previous["last_position"][0]) ** 2 +
+                    (current["start_position"][1] - previous["last_position"][1]) ** 2
+                )
+                if travel_distance < self.pass_distance_threshold * 0.5:
+                    continue
+
+                inferred_actions.append(
+                    BasketballAction(
+                        action_type='pass',
+                        start_frame=previous["end_frame"],
+                        end_frame=current["start_frame"],
+                        confidence=0.4,
+                        participants=[previous["player_id"], current["player_id"]],
+                        ball_track_id=previous["track_id"],
+                        passer_id=previous["player_id"],
+                        receiver_id=current["player_id"],
+                        position=previous["last_position"],
+                    )
+                )
+
+            shot_candidate = possessions[-1] if possessions else None
+            if shot_candidate and len(ball_positions) >= 2:
+                final_position = ball_positions[-1]
+                distance_to_hoop = np.sqrt(
+                    (final_position[0] - self.hoop_position[0]) ** 2 +
+                    (final_position[1] - self.hoop_position[1]) ** 2
+                )
+                if distance_to_hoop < self.rebound_distance_threshold * 1.2:
+                    inferred_actions.append(
+                        BasketballAction(
+                            action_type='shoot',
+                            start_frame=shot_candidate["start_frame"],
+                            end_frame=ball_frames[-1],
+                            confidence=0.32,
+                            participants=[shot_candidate["player_id"]],
+                            ball_track_id=shot_candidate["track_id"],
+                            shooter_id=shot_candidate["player_id"],
+                            position=shot_candidate["last_position"],
+                        )
+                    )
+
+        return inferred_actions
     
     def _calculate_speeds(self, positions: List[Tuple[float, float]], 
                          frames: List[int], fps: float) -> List[float]:
@@ -330,7 +444,8 @@ class BehaviorRecognizer:
         return speeds
     
     def _find_nearest_player(self, player_tracks: List[Track], 
-                            position: Tuple[float, float], frame: int) -> Optional[Track]:
+                            position: Tuple[float, float], frame: int,
+                            max_distance: float = 200) -> Optional[Track]:
         """寻找距离指定位置最近的球员"""
         if not player_tracks:
             return None
@@ -350,7 +465,7 @@ class BehaviorRecognizer:
                     min_distance = distance
                     nearest_track = track
         
-        return nearest_track if min_distance < 200 else None  # 200像素阈值
+        return nearest_track if min_distance < max_distance else None
     
     def _find_nearest_frame_index(self, frames: List[int], target_frame: int) -> Optional[int]:
         """寻找最接近目标帧的索引"""

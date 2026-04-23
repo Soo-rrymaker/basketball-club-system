@@ -92,6 +92,7 @@ class BasketballAnalyzer:
         self.analysis_progress = 0.0
         self.runtime_issues = []
         self.sampled_frame_count = 0
+        self.adaptive_sampled_frame_count = 0
         
     def _update_config(self, config: Dict):
         """更新配置"""
@@ -245,7 +246,14 @@ class BasketballAnalyzer:
                 if self.sampled_frame_count % 100 == 0:
                     logger.info(f"处理进度: {last_processed_frame + 1}/{total_frames} "
                                f"({self.analysis_progress*100:.1f}%)")
-            
+
+            self._run_adaptive_resampling(
+                total_frames=total_frames,
+                fps=fps,
+                frame_interval=frame_interval,
+                batch_size=batch_size,
+            )
+             
             # 关闭视频
             self.video_processor.close()
             
@@ -421,6 +429,7 @@ class BasketballAnalyzer:
         self.analysis_progress = 0.0
         self.runtime_issues.clear()
         self.sampled_frame_count = 0
+        self.adaptive_sampled_frame_count = 0
         
         if self.tracker:
             self.tracker.reset()
@@ -502,6 +511,91 @@ class BasketballAnalyzer:
 
         tracking_stats = self.statistics.get('tracking_stats') or {}
         return tracking_stats.get('player_tracks', 0) > 0
+
+    def _run_adaptive_resampling(
+        self,
+        total_frames: int,
+        fps: float,
+        frame_interval: int,
+        batch_size: int,
+    ):
+        """在关键帧附近追加局部补采样，增强动作上下文。"""
+        target_frames = self._collect_adaptive_resampling_targets(total_frames, frame_interval)
+        if not target_frames:
+            return
+
+        logger.info("开始局部加密采样: target_frames=%s", len(target_frames))
+        self.adaptive_sampled_frame_count = 0
+
+        for batch_start in range(0, len(target_frames), batch_size):
+            frame_indices = target_frames[batch_start: batch_start + batch_size]
+            frames = []
+            valid_indices = []
+
+            for frame_index in frame_indices:
+                frame = self.video_processor.get_frame(frame_index)
+                if frame is None:
+                    continue
+                frames.append(frame)
+                valid_indices.append(frame_index)
+
+            if not frames:
+                continue
+
+            batch_detections = self.detector.detect_batch(
+                frames,
+                start_frame=valid_indices[0],
+                fps=fps,
+                frame_indices=valid_indices,
+            )
+
+            for frame_idx, detections in batch_detections.items():
+                filtered_detections = self.detector.filter_detections(detections)
+                self.tracker.update(filtered_detections)
+                self.all_detections[frame_idx] = filtered_detections
+
+            self.adaptive_sampled_frame_count += len(valid_indices)
+            self.sampled_frame_count += len(valid_indices)
+
+        logger.info("局部加密采样完成: added_frames=%s", self.adaptive_sampled_frame_count)
+
+    def _collect_adaptive_resampling_targets(
+        self,
+        total_frames: int,
+        frame_interval: int,
+    ) -> List[int]:
+        """基于已有检测结果选择需要补采样的帧。"""
+        if frame_interval <= 1 or len(self.all_detections) < 2:
+            return []
+
+        sampled_frames = set(self.all_detections.keys())
+        ball_seed_frames = []
+        player_dense_frames = []
+
+        for frame_idx, detections in self.all_detections.items():
+            player_count = sum(1 for det in detections if det.class_id == 0)
+            has_ball = any(det.class_id == 32 for det in detections)
+            if has_ball:
+                ball_seed_frames.append(frame_idx)
+            if player_count >= 4:
+                player_dense_frames.append(frame_idx)
+
+        seed_frames = ball_seed_frames or player_dense_frames[:3]
+        if not seed_frames:
+            return []
+
+        window = max(2, min(120, frame_interval // 8))
+        step = max(1, min(30, frame_interval // 25))
+        candidate_frames = set()
+
+        for seed in seed_frames:
+            start = max(0, seed - window)
+            end = min(total_frames - 1, seed + window)
+            for frame_index in range(start, end + 1, step):
+                if frame_index not in sampled_frames:
+                    candidate_frames.add(frame_index)
+
+        return sorted(candidate_frames)
     
     def _calculate_statistics(self, fps: float):
         """计算统计信息"""
@@ -590,12 +684,14 @@ class BasketballAnalyzer:
             'detection': {
                 'frames_with_detections': len(self.all_detections),
                 'sampled_frame_count': self.sampled_frame_count,
+                'adaptive_sampled_frame_count': self.adaptive_sampled_frame_count,
                 'player_detections': detection_stats.get('player_detections', 0),
                 'ball_detections': detection_stats.get('ball_detections', 0),
             },
             'sampling': {
                 'frame_interval': self.config.get('video_processor', {}).get('frame_interval', 1),
                 'sampled_frame_count': self.sampled_frame_count,
+                'adaptive_sampled_frame_count': self.adaptive_sampled_frame_count,
             },
             'tracking': {
                 'total_tracks': tracking_stats.get('total_tracks', 0),
