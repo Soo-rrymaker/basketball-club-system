@@ -643,7 +643,15 @@ def format_player_highlights(
             if _safe_int(top_scorer.get("points")) > 0
             else _build_highlight_entry_with_threshold(top_scorer, "field_goal_attempted")
         ),
-        "top_playmaker": _build_highlight_entry(top_playmaker, "assists"),
+        "top_playmaker": (
+            _build_highlight_entry(top_playmaker, "assists")
+            if _safe_int(top_playmaker.get("assists")) > 0
+            else _build_custom_highlight_entry(
+                top_playmaker,
+                metric="passes",
+                value=_safe_int((top_playmaker.get("action_counts") or {}).get("pass")),
+            )
+        ),
         "top_ball_handler": _build_highlight_entry(top_ball_handler, "dribbles"),
         "top_rebounder": _build_highlight_entry_with_threshold(top_rebounder, "rebounds"),
         "top_defender": (
@@ -918,6 +926,22 @@ def _format_team_label(team_key: str) -> str:
 
 def _build_highlight_entry(player: Dict[str, Any], primary_metric: str) -> Dict[str, Any]:
     return _build_highlight_entry_with_threshold(player, primary_metric)
+
+
+def _build_custom_highlight_entry(
+    player: Dict[str, Any],
+    metric: str,
+    value: int,
+    min_value: int = 1,
+) -> Dict[str, Any]:
+    if value < min_value:
+        return {}
+    return {
+        "player_name": player.get("player_name", ""),
+        "team": player.get("team", ""),
+        "metric": metric,
+        "value": value,
+    }
 
 
 def _build_highlight_entry_with_threshold(

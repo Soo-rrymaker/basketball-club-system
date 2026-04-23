@@ -1002,6 +1002,7 @@ export default {
       const metricLabelMap = {
         points: '分',
         assists: '次助攻',
+        passes: '次传球发起',
         rebounds: '个篮板',
         steals: '次抢断',
         dribbles: '次运球',
