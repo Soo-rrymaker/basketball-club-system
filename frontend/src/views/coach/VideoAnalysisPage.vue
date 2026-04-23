@@ -217,15 +217,21 @@
 
           <el-tabs v-model="activeTab">
             <el-tab-pane label="球员统计" name="player_stats">
+              <div class="player-stats-hint">
+                当前页优先展示基于识别结果更稳定的行为型指标；得分、助攻、篮板等传统统计在当前阶段仅作辅助参考。
+              </div>
               <el-table :data="playerStats" border>
                 <el-table-column prop="player_name" label="球员" width="150"></el-table-column>
                 <el-table-column prop="team" label="球队" width="120"></el-table-column>
-                <el-table-column prop="points" label="得分" width="100"></el-table-column>
-                <el-table-column prop="rebounds" label="篮板" width="100"></el-table-column>
-                <el-table-column prop="assists" label="助攻" width="100"></el-table-column>
-                <el-table-column prop="steals" label="抢断" width="100"></el-table-column>
-                <el-table-column prop="blocks" label="盖帽" width="100"></el-table-column>
-                <el-table-column prop="field_goal_percentage" label="命中率" width="120">
+                <el-table-column prop="ball_advances" label="持球推进" width="110"></el-table-column>
+                <el-table-column prop="pass_initiations" label="传球发起" width="110"></el-table-column>
+                <el-table-column prop="shot_attempts" label="出手尝试" width="110"></el-table-column>
+                <el-table-column prop="action_involvement" label="动作参与度" width="120"></el-table-column>
+                <el-table-column prop="fast_break_involvement" label="快攻参与" width="110"></el-table-column>
+                <el-table-column prop="points" label="得分参考" width="100"></el-table-column>
+                <el-table-column prop="assists" label="助攻参考" width="100"></el-table-column>
+                <el-table-column prop="rebounds" label="篮板参考" width="100"></el-table-column>
+                <el-table-column prop="field_goal_percentage" label="命中率参考" width="120">
                   <template #default="{ row }">
                     {{ (row.field_goal_percentage * 100).toFixed(1) }}%
                   </template>
@@ -823,36 +829,47 @@ export default {
       if (!this.currentAnalysis?.detection_results) return
       
       const stats = this.currentAnalysis.detection_results
+      const playerStats = stats.player_stats || []
+      const totalShotAttempts = playerStats.reduce((sum, item) => sum + (item.shot_attempts || 0), 0)
+      const topInvolvement = playerStats.reduce(
+        (best, item) => ((item.action_involvement || 0) > (best.action_involvement || 0) ? item : best),
+        {}
+      )
+      const fastBreakParticipants = playerStats.filter(item => (item.fast_break_involvement || 0) > 0).length
+      const topPlaymaker = stats.player_highlights?.top_playmaker?.player_name || '--'
+      const topFinisher = stats.player_highlights?.top_scorer?.player_name || '--'
       this.keyMetrics = [
         {
-          name: '最高得分',
-          value: stats.max_points || '--',
-          description: '单场最高得分球员'
+          name: '持球推进次数',
+          value: stats.actions_recognized?.dribbling || 0,
+          description: '当前片段识别到的持球推进总次数'
         },
         {
-          name: '最佳助攻',
-          value: stats.max_assists || '--',
-          description: '单场最多助攻球员'
+          name: '传球发起次数',
+          value: stats.actions_recognized?.passing || 0,
+          description: '当前片段识别到的传球发起总次数'
         },
         {
-          name: '最佳篮板',
-          value: stats.max_rebounds || '--',
-          description: '单场最多篮板球员'
+          name: '出手尝试次数',
+          value: totalShotAttempts || stats.actions_recognized?.shooting || 0,
+          description: '当前片段内识别到的主要出手尝试'
         },
         {
-          name: '团队命中率',
-          value: stats.team_field_goal_percentage ? `${(stats.team_field_goal_percentage * 100).toFixed(1)}%` : '--',
-          description: '全队投篮命中率'
+          name: '动作参与最高',
+          value: topInvolvement.player_name || '--',
+          description: topInvolvement.player_name
+            ? `共参与 ${topInvolvement.action_involvement || 0} 次动作`
+            : '当前片段暂无明显动作参与优势'
         },
         {
-          name: '三分命中率',
-          value: stats.three_point_percentage ? `${(stats.three_point_percentage * 100).toFixed(1)}%` : '--',
-          description: '全队三分命中率'
+          name: '快攻参与人数',
+          value: fastBreakParticipants || 0,
+          description: '当前快攻事件中涉及的球员人数'
         },
         {
-          name: '失误控制',
-          value: stats.turnovers || '--',
-          description: '全队总失误数'
+          name: '主要组织点 / 终结点',
+          value: `${topPlaymaker} / ${topFinisher}`,
+          description: '基于当前片段识别结果推断的核心角色'
         }
       ]
     },
@@ -1342,6 +1359,16 @@ export default {
   max-height: 420px;
   border-radius: 10px;
   background: #000;
+}
+
+.player-stats-hint {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f4f8ff;
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .analysis-summary-section {

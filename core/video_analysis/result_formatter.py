@@ -77,7 +77,12 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     actions = analysis_results.get("actions") or []
     tactics = analysis_results.get("tactics") or []
 
-    player_stats = _normalize_player_stats(format_player_stats(tracks))
+    player_stats = _normalize_player_stats(
+        enrich_player_behavior_metrics(
+            format_player_stats(tracks),
+            tactics,
+        )
+    )
     team_stats = _normalize_team_stats(format_team_stats(player_stats))
     actions_recognized = format_action_summary(actions or action_stats.get("action_counts") or {})
     tactics_recognized = format_tactic_summary(
@@ -213,13 +218,80 @@ def format_player_stats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "free_throw_made": free_throw_made,
                 "free_throw_attempted": free_throw_attempted,
                 "field_goal_percentage": _calculate_ratio(field_goal_made, field_goal_attempted),
+                "shot_attempts": max(field_goal_attempted, action_counts["shoot"]),
+                "pass_initiations": action_counts["pass"],
+                "ball_advances": action_counts["dribble"],
+                "action_involvement": sum(action_counts.values()),
                 "trajectory_points": trajectory_points,
                 "average_speed": average_speed,
                 "max_speed": max_speed,
                 "total_distance": total_distance,
+                "fast_break_involvement": 0,
+                "tactic_involvement": 0,
                 "action_counts": action_counts,
             }
         )
+
+    return player_stats
+
+
+def enrich_player_behavior_metrics(
+    player_stats: List[Dict[str, Any]],
+    tactics: Any,
+) -> List[Dict[str, Any]]:
+    """补充更贴近当前识别能力的行为型球员指标。"""
+    if not player_stats:
+        return player_stats
+
+    tactic_participation: Dict[int, Dict[str, int]] = {}
+    if isinstance(tactics, list):
+        for tactic in tactics:
+            if not isinstance(tactic, dict):
+                continue
+            tactic_type = str(tactic.get("tactic_type") or tactic.get("type") or "unknown")
+            participants = tactic.get("participants") or []
+            for participant in participants:
+                participant_id = _safe_int(participant)
+                if participant_id <= 0:
+                    continue
+                counts = tactic_participation.setdefault(
+                    participant_id,
+                    {
+                        "fast_break_involvement": 0,
+                        "tactic_involvement": 0,
+                    },
+                )
+                counts["tactic_involvement"] += 1
+                if tactic_type == "fast_break":
+                    counts["fast_break_involvement"] += 1
+
+    for player in player_stats:
+        player_number = _safe_int(player.get("player_number"))
+        tactic_counts = tactic_participation.get(
+            player_number,
+            {
+                "fast_break_involvement": 0,
+                "tactic_involvement": 0,
+            },
+        )
+        player["shot_attempts"] = max(
+            _safe_int(player.get("shot_attempts")),
+            _safe_int(player.get("field_goal_attempted")),
+        )
+        player["pass_initiations"] = max(
+            _safe_int(player.get("pass_initiations")),
+            _safe_int((player.get("action_counts") or {}).get("pass")),
+        )
+        player["ball_advances"] = max(
+            _safe_int(player.get("ball_advances")),
+            _safe_int((player.get("action_counts") or {}).get("dribble")),
+        )
+        player["action_involvement"] = max(
+            _safe_int(player.get("action_involvement")),
+            sum(_safe_int(value) for value in (player.get("action_counts") or {}).values()),
+        )
+        player["fast_break_involvement"] = tactic_counts["fast_break_involvement"]
+        player["tactic_involvement"] = tactic_counts["tactic_involvement"]
 
     return player_stats
 
@@ -886,6 +958,12 @@ def _normalize_player_stats(player_stats: Any) -> List[Dict[str, Any]]:
                 "dribbles": _safe_int((item.get("action_counts") or {}).get("dribble")),
                 "field_goal_made": _safe_int(item.get("field_goal_made")),
                 "field_goal_attempted": _safe_int(item.get("field_goal_attempted")),
+                "shot_attempts": _safe_int(item.get("shot_attempts")),
+                "pass_initiations": _safe_int(item.get("pass_initiations")),
+                "ball_advances": _safe_int(item.get("ball_advances")),
+                "action_involvement": _safe_int(item.get("action_involvement")),
+                "fast_break_involvement": _safe_int(item.get("fast_break_involvement")),
+                "tactic_involvement": _safe_int(item.get("tactic_involvement")),
                 "three_point_made": _safe_int(item.get("three_point_made")),
                 "three_point_attempted": _safe_int(item.get("three_point_attempted")),
                 "free_throw_made": _safe_int(item.get("free_throw_made")),

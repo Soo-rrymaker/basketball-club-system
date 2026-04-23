@@ -401,6 +401,41 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertEqual(result["tactic_events"][0]["time_label"], "00:12 - 00:14")
         self.assertEqual(result["event_timeline"][0]["kind"], "action")
 
+    def test_format_analysis_result_enriches_behavior_focused_player_metrics(self):
+        analysis_results = {
+            "tracks": [
+                {
+                    "track_id": 46,
+                    "player_name": "Player 46",
+                    "team": "team_a",
+                    "field_goal_attempted": 0,
+                    "action_counts": {"pass": 2, "shoot": 0, "dribble": 0},
+                },
+                {
+                    "track_id": 9,
+                    "player_name": "Player 9",
+                    "team": "team_b",
+                    "field_goal_attempted": 1,
+                    "action_counts": {"pass": 1, "shoot": 1, "dribble": 1},
+                },
+            ],
+            "tactics": [
+                {"tactic_type": "fast_break", "participants": [46, 9]},
+            ],
+        }
+
+        result = format_analysis_result(analysis_results)
+        player_46 = next(item for item in result["player_stats"] if item["player_name"] == "Player 46")
+        player_9 = next(item for item in result["player_stats"] if item["player_name"] == "Player 9")
+
+        self.assertEqual(player_46["pass_initiations"], 2)
+        self.assertEqual(player_46["shot_attempts"], 0)
+        self.assertEqual(player_46["fast_break_involvement"], 1)
+        self.assertEqual(player_9["ball_advances"], 1)
+        self.assertEqual(player_9["shot_attempts"], 1)
+        self.assertEqual(player_9["action_involvement"], 3)
+        self.assertEqual(player_9["tactic_involvement"], 1)
+
     def test_format_analysis_result_surfaces_isolation_ball_handler_summary(self):
         analysis_results = {
             "tracks": [
