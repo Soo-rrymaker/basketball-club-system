@@ -112,12 +112,16 @@
             </el-table-column>
             <el-table-column label="结果来源" width="130">
               <template #default="{ row }">
-                <el-tag
-                  v-if="getAnalysisResultSource(row)"
-                  :type="getResultSourceTagType(getAnalysisResultSource(row))"
-                  size="small">
-                  {{ getResultSourceLabel(getAnalysisResultSource(row)) }}
-                </el-tag>
+                <div v-if="getAnalysisResultSource(row)" class="result-source-cell">
+                  <el-tag
+                    :type="getResultSourceTagType(getAnalysisResultSource(row))"
+                    size="small">
+                    {{ getResultSourceShortLabel(getAnalysisResultSource(row)) }}
+                  </el-tag>
+                  <div class="result-source-cell-hint">
+                    {{ getResultSourceSubtext(row) }}
+                  </div>
+                </div>
                 <span v-else class="text-muted">--</span>
               </template>
             </el-table-column>
@@ -418,7 +422,10 @@
                 <div v-if="hasEventTimeline()" class="analysis-summary-section">
                   <el-card>
                     <template #header>
-                      <div>事件时间轴</div>
+                      <div class="timeline-header">
+                        <span>事件时间轴</span>
+                        <span class="timeline-header-hint">{{ getTimelineInterpretationHint() }}</span>
+                      </div>
                     </template>
                     <div class="event-timeline">
                       <button
@@ -1085,6 +1092,31 @@ export default {
       return '未知结果来源'
     },
 
+    getResultSourceShortLabel(source) {
+      if (source === 'real') return '真实识别'
+      if (source === 'fallback') return '模拟兜底'
+      return '未知来源'
+    },
+
+    getResultSourceSubtext(record) {
+      const source = this.getAnalysisResultSource(record)
+      const samplingMode = this.getAnalysisPipelineMetadata(record).sampling_mode || ''
+      const failureReason = this.getAnalysisFailureReason(record)
+
+      if (source === 'fallback') {
+        return failureReason ? '真实分析未稳定完成，当前为兜底结果' : '当前为模拟兜底结果'
+      }
+
+      if (source === 'real') {
+        if (samplingMode === 'extreme_sampling' || samplingMode === 'very_large_video' || samplingMode === 'large_video') {
+          return '已按采样策略生成真实识别结果'
+        }
+        return '已基于真实视频生成结果'
+      }
+
+      return '结果来源信息暂不可用'
+    },
+
     getCurrentResultNotice() {
       const source = this.getCurrentResultSource()
       const samplingMode = this.getCurrentSamplingMode()
@@ -1120,6 +1152,13 @@ export default {
       }
 
       return '提示：当前结果更适合用于辅助回看视频和理解事件脉络，传统得分、助攻、篮板等字段仅作参考。'
+    },
+
+    getTimelineInterpretationHint() {
+      if (this.isCurrentFallbackResult()) {
+        return '当前时间轴来自兜底结果，适合演示播放定位流程。'
+      }
+      return '可靠性标签基于当前识别置信度，建议结合视频回看一起判断。'
     },
 
     getResultStageLabel(stage) {
@@ -1443,6 +1482,18 @@ export default {
   color: #909399;
 }
 
+.result-source-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.result-source-cell-hint {
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.4;
+}
+
 .result-notice-card {
   margin-top: 12px;
   padding: 12px 14px;
@@ -1587,6 +1638,20 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.timeline-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.timeline-header-hint {
+  font-size: 12px;
+  color: #909399;
+  font-weight: 400;
 }
 
 .event-timeline-item {
