@@ -638,7 +638,11 @@ def format_player_highlights(
         )
 
     return {
-        "top_scorer": _build_highlight_entry(top_scorer, "points"),
+        "top_scorer": (
+            _build_highlight_entry(top_scorer, "points")
+            if _safe_int(top_scorer.get("points")) > 0
+            else _build_highlight_entry_with_threshold(top_scorer, "field_goal_attempted")
+        ),
         "top_playmaker": _build_highlight_entry(top_playmaker, "assists"),
         "top_ball_handler": _build_highlight_entry(top_ball_handler, "dribbles"),
         "top_rebounder": _build_highlight_entry_with_threshold(top_rebounder, "rebounds"),

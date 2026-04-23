@@ -996,7 +996,8 @@ export default {
         assists: '次助攻',
         rebounds: '个篮板',
         steals: '次抢断',
-        dribbles: '次运球'
+        dribbles: '次运球',
+        field_goal_attempted: '次出手'
       }
 
       if (metric === 'steals' && secondaryMetric === 'blocks') {
