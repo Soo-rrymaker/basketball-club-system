@@ -7,7 +7,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from .models import Event, Match, VideoAnalysis
-from .tasks import _build_analyzer_config, analyze_video
+from .tasks import _build_analyzer_config, _normalize_video_info, analyze_video
 from .video_analysis.analyzer import BasketballAnalyzer
 from .video_analysis.behavior_recognizer import BasketballAction
 from .video_analysis.detector import Detection
@@ -301,6 +301,23 @@ class VideoAnalysisTaskConfigTests(SimpleTestCase):
 
         self.assertEqual(config["video_processor"]["frame_interval"], 100000)
         self.assertEqual(config["analysis"]["batch_size"], 2)
+        self.assertEqual(config["runtime"]["sampling_mode"], "extreme_sampling")
+
+    def test_normalize_video_info_fills_file_size_when_probe_fails(self):
+        video_analysis = type(
+            "VideoAnalysisStub",
+            (),
+            {"file_size": 7_649_167_565, "duration": None, "resolution": None},
+        )()
+
+        normalized = _normalize_video_info(
+            {"success": False, "error": "probe failed"},
+            video_analysis,
+        )
+
+        self.assertTrue(normalized["metadata_probe_failed"])
+        self.assertGreater(normalized["file_size_mb"], 7000)
+        config = _build_analyzer_config(normalized)
         self.assertEqual(config["runtime"]["sampling_mode"], "extreme_sampling")
 
 

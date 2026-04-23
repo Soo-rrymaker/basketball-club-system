@@ -71,6 +71,22 @@ def _build_analyzer_config(video_info):
         },
     }
 
+
+def _normalize_video_info(video_info, video_analysis):
+    """标准化视频信息，确保采样策略在元信息缺失时仍可用。"""
+    normalized = dict(video_info or {}) if isinstance(video_info, dict) else {}
+    file_size_bytes = getattr(video_analysis, 'file_size', 0) or 0
+
+    if not normalized.get('file_size_mb') and file_size_bytes:
+        normalized['file_size_mb'] = round(file_size_bytes / 1024 / 1024, 2)
+
+    if normalized.get('success') is False:
+        normalized['metadata_probe_failed'] = True
+        normalized.setdefault('duration', getattr(video_analysis, 'duration', 0) or 0)
+        normalized.setdefault('resolution', getattr(video_analysis, 'resolution', '') or '')
+
+    return normalized
+
 def analyze_video(video_analysis_id):
     """
     异步分析视频任务
@@ -101,6 +117,7 @@ def analyze_video(video_analysis_id):
             
             # 获取视频信息
             video_info = video_compression_service.get_video_info(video_path)
+            video_info = _normalize_video_info(video_info, video_analysis)
             logger.info(f"视频信息: {video_info}")
             
             # 根据文件大小决定压缩质量
