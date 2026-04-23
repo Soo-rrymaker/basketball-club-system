@@ -39,6 +39,7 @@ def build_default_result() -> Dict[str, Any]:
         "player_highlights": {
             "top_scorer": {},
             "top_playmaker": {},
+            "top_ball_handler": {},
             "top_rebounder": {},
             "top_defender": {},
             "summary": [],
@@ -290,6 +291,14 @@ def format_analysis_summary(
         top_scorer = max(player_stats, key=lambda item: _safe_int(item.get("points")))
         top_playmaker = max(player_stats, key=lambda item: _safe_int(item.get("assists")))
         top_rebounder = max(player_stats, key=lambda item: _safe_int(item.get("rebounds")))
+        top_ball_handler = max(
+            player_stats,
+            key=lambda item: (
+                _safe_int((item.get("action_counts") or {}).get("dribble")),
+                _safe_int((item.get("action_counts") or {}).get("shoot")),
+                _safe_float(item.get("total_distance")),
+            ),
+        )
 
         if _safe_int(top_scorer.get("points")) > 0:
             key_insights.append(
@@ -369,6 +378,10 @@ def format_analysis_summary(
         recommendations.append("建议结合空间和传导效率继续优化球的转移。")
     if actions_recognized.get("dribbling", 0) > 0:
         key_insights.append("片段中运球发起和持球处理较为频繁。")
+        if _safe_int((top_ball_handler.get("action_counts") or {}).get("dribble")) > 0:
+            key_insights.append(
+                f"{top_ball_handler.get('player_name', '该球员')}承担了更多持球推进任务。"
+            )
         if actions_recognized.get("dribbling", 0) > actions_recognized.get("passing", 0):
             recommendations.append("建议在持球创造与快速出球之间找到更好的平衡。")
 
@@ -450,6 +463,7 @@ def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, An
         return {
             "top_scorer": {},
             "top_playmaker": {},
+            "top_ball_handler": {},
             "top_rebounder": {},
             "top_defender": {},
             "summary": [],
@@ -468,6 +482,13 @@ def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, An
         key=lambda item: (
             _safe_int(item.get("assists")),
             _safe_int((item.get("action_counts") or {}).get("pass")),
+        ),
+    )
+    top_ball_handler = max(
+        player_stats,
+        key=lambda item: (
+            _safe_int((item.get("action_counts") or {}).get("dribble")),
+            _safe_float(item.get("total_distance")),
         ),
     )
     top_rebounder = max(player_stats, key=lambda item: _safe_int(item.get("rebounds")))
@@ -500,6 +521,10 @@ def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, An
         summary.append(
             f"{top_scorer.get('player_name', '该球员')}在终结环节中承担了主要出手尝试。"
         )
+    if _safe_int((top_ball_handler.get("action_counts") or {}).get("dribble")) > 0:
+        summary.append(
+            f"{top_ball_handler.get('player_name', '该球员')}在持球推进和运球发起上更为活跃。"
+        )
     elif _safe_float(top_rebounder.get("total_distance")) > 0:
         summary.append(
             f"{top_rebounder.get('player_name', '该球员')}在当前片段跑动更积极，累计移动约 "
@@ -517,6 +542,7 @@ def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, An
     return {
         "top_scorer": _build_highlight_entry(top_scorer, "points"),
         "top_playmaker": _build_highlight_entry(top_playmaker, "assists"),
+        "top_ball_handler": _build_highlight_entry(top_ball_handler, "dribbles"),
         "top_rebounder": _build_highlight_entry(top_rebounder, "rebounds"),
         "top_defender": {
             **_build_highlight_entry(top_defender, "steals"),
@@ -637,6 +663,7 @@ def _normalize_player_stats(player_stats: Any) -> List[Dict[str, Any]]:
                 "assists": _safe_int(item.get("assists")),
                 "steals": _safe_int(item.get("steals")),
                 "blocks": _safe_int(item.get("blocks")),
+                "dribbles": _safe_int((item.get("action_counts") or {}).get("dribble")),
                 "field_goal_made": _safe_int(item.get("field_goal_made")),
                 "field_goal_attempted": _safe_int(item.get("field_goal_attempted")),
                 "three_point_made": _safe_int(item.get("three_point_made")),

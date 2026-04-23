@@ -25,6 +25,11 @@ class BasketballAction:
     passer_id: Optional[int] = None   # 传球者ID
     receiver_id: Optional[int] = None # 接球者ID
     position: Optional[Tuple[float, float]] = None  # 动作发生位置
+
+    @property
+    def duration_frames(self) -> int:
+        """兼容直接以属性方式读取动作持续帧数。"""
+        return self.end_frame - self.start_frame + 1
     
     def to_dict(self) -> Dict:
         """转换为字典"""
@@ -39,7 +44,7 @@ class BasketballAction:
             'passer_id': self.passer_id,
             'receiver_id': self.receiver_id,
             'position': self.position,
-            'duration_frames': self.end_frame - self.start_frame + 1
+            'duration_frames': self.duration_frames
         }
 
 
@@ -441,12 +446,9 @@ class BehaviorRecognizer:
                         )
                     )
 
-        if inferred_actions:
-            return inferred_actions
-
         fragmented_observations = self._collect_fragmented_ball_observations(ball_tracks)
         if len(fragmented_observations) < 2:
-            return inferred_actions
+            return self._infer_fragmented_dribbles(player_tracks, fragmented_observations, inferred_actions)
 
         possessions = []
         for observation in fragmented_observations:
@@ -573,7 +575,7 @@ class BehaviorRecognizer:
                 )
                 break
 
-        return inferred_actions
+        return self._infer_fragmented_dribbles(player_tracks, fragmented_observations, inferred_actions)
 
     def _collect_fragmented_ball_observations(self, ball_tracks: List[Track]) -> List[Dict]:
         """将多个单点/短片段篮球轨迹整理成按时间排序的弱观测序列。"""
@@ -591,6 +593,90 @@ class BehaviorRecognizer:
 
         observations.sort(key=lambda item: item["frame"])
         return observations
+
+    def _infer_fragmented_dribbles(
+        self,
+        player_tracks: List[Track],
+        fragmented_observations: List[Dict],
+        inferred_actions: List[BasketballAction],
+    ) -> List[BasketballAction]:
+        """在碎片化球观测下，为持球推进补充保守的运球候选。"""
+        existing_dribble_players = {
+            action.participants[0]
+            for action in inferred_actions
+            if action.action_type == "dribble" and action.participants
+        }
+
+        for observation in fragmented_observations:
+            owner = self._find_nearest_player(
+                player_tracks,
+                observation["position"],
+                observation["frame"],
+                max_distance=max(320, self.dribble_distance_threshold * 6),
+            )
+            if owner is None or owner.track_id in existing_dribble_players:
+                continue
+
+            movement_stats = self._estimate_track_movement_around_frame(
+                owner,
+                observation["frame"],
+                window=180,
+            )
+            if movement_stats["sample_count"] < 2:
+                continue
+            if movement_stats["distance"] < max(self.dribble_distance_threshold, 30):
+                continue
+
+            inferred_actions.append(
+                BasketballAction(
+                    action_type='dribble',
+                    start_frame=movement_stats["start_frame"],
+                    end_frame=movement_stats["end_frame"],
+                    confidence=0.18,
+                    participants=[owner.track_id],
+                    ball_track_id=observation["track_id"],
+                    position=observation["position"],
+                )
+            )
+            existing_dribble_players.add(owner.track_id)
+
+        return inferred_actions
+
+    def _estimate_track_movement_around_frame(
+        self,
+        track: Track,
+        frame: int,
+        window: int = 120,
+    ) -> Dict[str, float]:
+        """估算球员在指定时间窗内的移动情况。"""
+        detections = [
+            detection
+            for detection in track.detections
+            if abs(detection.frame_index - frame) <= window
+        ]
+        detections.sort(key=lambda detection: detection.frame_index)
+        if len(detections) < 2:
+            return {
+                "distance": 0.0,
+                "sample_count": len(detections),
+                "start_frame": frame,
+                "end_frame": frame,
+            }
+
+        total_distance = 0.0
+        for index in range(1, len(detections)):
+            previous = detections[index - 1].get_center()
+            current = detections[index].get_center()
+            total_distance += float(
+                np.sqrt((current[0] - previous[0]) ** 2 + (current[1] - previous[1]) ** 2)
+            )
+
+        return {
+            "distance": total_distance,
+            "sample_count": len(detections),
+            "start_frame": detections[0].frame_index,
+            "end_frame": detections[-1].frame_index,
+        }
 
     def _find_track_by_id(self, tracks: List[Track], track_id: int) -> Optional[Track]:
         """按轨迹 ID 查找轨迹。"""

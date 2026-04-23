@@ -339,7 +339,7 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
                     "player_name": "Player 9",
                     "team": "team_b",
                     "field_goal_attempted": 1,
-                    "action_counts": {"shoot": 1},
+                    "action_counts": {"shoot": 1, "dribble": 1},
                     "total_distance": 180.0,
                 },
                 {
@@ -352,6 +352,7 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
             ],
             "actions": [
                 {"action_type": "pass", "participants": [46, 9], "passer_id": 46, "receiver_id": 9},
+                {"action_type": "dribble", "participants": [9]},
                 {"action_type": "shoot", "participants": [9], "shooter_id": 9},
             ],
         }
@@ -361,12 +362,17 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         highlight_summary = " ".join(result["player_highlights"]["summary"])
 
         self.assertEqual(result["actions_recognized"]["passing"], 1)
+        self.assertEqual(result["actions_recognized"]["dribbling"], 1)
         self.assertEqual(result["actions_recognized"]["shooting"], 1)
         self.assertEqual(result["player_stats"][0]["action_counts"]["shoot"], 1)
+        self.assertEqual(result["player_stats"][0]["action_counts"]["dribble"], 1)
         self.assertEqual(result["player_stats"][1]["action_counts"]["pass"], 1)
+        self.assertEqual(result["player_highlights"]["top_ball_handler"]["player_name"], "Player 9")
         self.assertIn("Player 9在当前片段中承担了主要终结尝试", key_insights)
+        self.assertIn("Player 9承担了更多持球推进任务", key_insights)
         self.assertIn("Player 46在球的转移中承担了更多发起任务", key_insights)
         self.assertIn("Player 46在球的转移与发起上表现较为主动", highlight_summary)
+        self.assertIn("Player 9在持球推进和运球发起上更为活跃", highlight_summary)
 
 
 class VideoAnalysisTaskConfigTests(SimpleTestCase):
@@ -479,6 +485,17 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
             start_frame=1,
             end_frame=3,
         )
+        receiver_track = Track(
+            track_id=5,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((900, 420, 950, 540), 0.94, 0, "person", frame_index=2),
+                Detection((920, 410, 970, 530), 0.92, 0, "person", frame_index=4),
+            ],
+            start_frame=2,
+            end_frame=4,
+        )
         ball_track = Track(
             track_id=9,
             class_id=32,
@@ -493,20 +510,22 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
         tracker = ByteTrackTracker()
         tracker.tracks = {
             player_track.track_id: player_track,
+            receiver_track.track_id: receiver_track,
             ball_track.track_id: ball_track,
         }
         tracker.frame_count = 3
 
         analyzer.tracker = tracker
-        analyzer.all_tracks = [player_track, ball_track]
+        analyzer.all_tracks = [player_track, receiver_track, ball_track]
         analyzer.all_actions = [
             BasketballAction(
                 action_type="pass",
                 start_frame=1,
                 end_frame=2,
                 confidence=0.8,
-                participants=[2],
+                participants=[2, 5],
                 passer_id=2,
+                receiver_id=5,
                 position=(150, 300),
             ),
             BasketballAction(
@@ -514,25 +533,27 @@ class BasketballAnalyzerResultTests(SimpleTestCase):
                 start_frame=3,
                 end_frame=5,
                 confidence=0.9,
-                participants=[2],
-                shooter_id=2,
+                participants=[5],
+                shooter_id=5,
                 position=(900, 500),
             ),
         ]
 
         results = analyzer.get_analysis_results()
 
-        self.assertEqual(len(results["tracks"]), 1)
+        self.assertEqual(len(results["tracks"]), 2)
         self.assertEqual(len(results["ball_tracks"]), 1)
-        self.assertEqual(results["tracks"][0]["track_id"], 2)
-        self.assertEqual(results["tracks"][0]["team"], "team_a")
-        self.assertEqual(results["tracks"][0]["field_goal_attempted"], 1)
-        self.assertEqual(results["tracks"][0]["field_goal_made"], 1)
-        self.assertEqual(results["tracks"][0]["three_point_attempted"], 1)
-        self.assertEqual(results["tracks"][0]["three_point_made"], 1)
-        self.assertEqual(results["tracks"][0]["points"], 3)
-        self.assertEqual(results["tracks"][0]["assists"], 1)
-        self.assertEqual(results["tracks"][0]["action_counts"]["shoot"], 1)
+        track_map = {track["track_id"]: track for track in results["tracks"]}
+        self.assertEqual(track_map[2]["team"], "team_a")
+        self.assertEqual(track_map[2]["assists"], 1)
+        self.assertEqual(track_map[2]["action_counts"]["pass"], 1)
+        self.assertEqual(track_map[5]["team"], "team_b")
+        self.assertEqual(track_map[5]["field_goal_attempted"], 1)
+        self.assertEqual(track_map[5]["field_goal_made"], 1)
+        self.assertEqual(track_map[5]["three_point_attempted"], 1)
+        self.assertEqual(track_map[5]["three_point_made"], 1)
+        self.assertEqual(track_map[5]["points"], 3)
+        self.assertEqual(track_map[5]["action_counts"]["shoot"], 1)
         self.assertEqual(results["ball_tracks"][0]["class_name"], "sports ball")
 
     def test_calculate_statistics_adds_quality_and_player_summary_metrics(self):
@@ -1177,6 +1198,45 @@ class BehaviorRecognizerTests(SimpleTestCase):
 
         self.assertIn("pass", action_types)
         self.assertIn("shoot", action_types)
+
+    def test_behavior_recognizer_infers_fragmented_dribble_from_player_movement(self):
+        recognizer = BehaviorRecognizer(court_width=600, court_height=400)
+        recognizer.set_court_dimensions(1200, 1000)
+
+        player = Track(
+            track_id=9,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((760, 620, 820, 760), 0.9, 0, "person", frame_index=299970),
+                Detection((810, 650, 870, 790), 0.9, 0, "person", frame_index=300000),
+            ],
+            start_frame=299970,
+            end_frame=300000,
+        )
+        ball_track = Track(
+            track_id=57,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((830, 700, 845, 715), 0.85, 32, "sports ball", frame_index=300090),
+            ],
+            start_frame=300090,
+            end_frame=300090,
+        )
+
+        tracker = ByteTrackTracker()
+        tracker.tracks = {
+            9: player,
+            57: ball_track,
+        }
+        tracker.frame_count = 300090
+        tracker.current_max_gap = 180
+
+        actions = recognizer.analyze_tracks(tracker, fps=30.0)
+        action_types = [action.action_type for action in actions]
+
+        self.assertIn("dribble", action_types)
 
 
 @override_settings(MEDIA_ROOT=tempfile.gettempdir())

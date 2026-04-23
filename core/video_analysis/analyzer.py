@@ -906,40 +906,18 @@ class BasketballAnalyzer:
     def _build_action_index(self) -> Dict[int, Dict]:
         """按球员汇总动作统计。"""
         action_index: Dict[int, Dict] = {}
+        sorted_actions = sorted(self.all_actions, key=lambda action: (action.start_frame, action.end_frame))
 
-        for action in self.all_actions:
+        for action in sorted_actions:
             participants = action.participants or []
             for track_id in participants:
-                summary = action_index.setdefault(
-                    track_id,
-                    {
-                        'pass': 0,
-                        'shoot': 0,
-                        'dribble': 0,
-                        'rebound': 0,
-                        'steal': 0,
-                        'block': 0,
-                        'field_goal_attempted': 0,
-                        'field_goal_made': 0,
-                        'three_point_attempted': 0,
-                        'three_point_made': 0,
-                        'free_throw_attempted': 0,
-                        'free_throw_made': 0,
-                        'assists': 0,
-                        'rebounds': 0,
-                        'steals': 0,
-                        'blocks': 0,
-                        'points': 0,
-                    },
-                )
+                summary = action_index.setdefault(track_id, self._build_empty_action_summary())
 
                 action_type = action.action_type or 'unknown'
                 if action_type in summary:
                     summary[action_type] += 1
 
-                if action_type == 'pass' and action.passer_id == track_id:
-                    summary['assists'] += 1
-                elif action_type == 'rebound':
+                if action_type == 'rebound':
                     summary['rebounds'] += 1
                 elif action_type == 'steal':
                     summary['steals'] += 1
@@ -949,25 +927,7 @@ class BasketballAnalyzer:
             if action.action_type == 'shoot' and action.shooter_id is not None:
                 shooter_summary = action_index.setdefault(
                     action.shooter_id,
-                    {
-                        'pass': 0,
-                        'shoot': 0,
-                        'dribble': 0,
-                        'rebound': 0,
-                        'steal': 0,
-                        'block': 0,
-                        'field_goal_attempted': 0,
-                        'field_goal_made': 0,
-                        'three_point_attempted': 0,
-                        'three_point_made': 0,
-                        'free_throw_attempted': 0,
-                        'free_throw_made': 0,
-                        'assists': 0,
-                        'rebounds': 0,
-                        'steals': 0,
-                        'blocks': 0,
-                        'points': 0,
-                    },
+                    self._build_empty_action_summary(),
                 )
 
                 shooter_summary['field_goal_attempted'] += 1
@@ -984,7 +944,67 @@ class BasketballAnalyzer:
                     else:
                         shooter_summary['points'] += 2
 
+        for index, action in enumerate(sorted_actions):
+            if action.action_type != 'pass' or action.passer_id is None or action.receiver_id is None:
+                continue
+
+            linked_shot = self._find_assisted_shot_candidate(
+                pass_action=action,
+                subsequent_actions=sorted_actions[index + 1:],
+            )
+            if linked_shot is None:
+                continue
+
+            passer_summary = action_index.setdefault(
+                action.passer_id,
+                self._build_empty_action_summary(),
+            )
+            passer_summary['assists'] += 1
+
         return action_index
+
+    def _build_empty_action_summary(self) -> Dict:
+        """构建球员动作统计的默认结构。"""
+        return {
+            'pass': 0,
+            'shoot': 0,
+            'dribble': 0,
+            'rebound': 0,
+            'steal': 0,
+            'block': 0,
+            'field_goal_attempted': 0,
+            'field_goal_made': 0,
+            'three_point_attempted': 0,
+            'three_point_made': 0,
+            'free_throw_attempted': 0,
+            'free_throw_made': 0,
+            'assists': 0,
+            'rebounds': 0,
+            'steals': 0,
+            'blocks': 0,
+            'points': 0,
+        }
+
+    def _find_assisted_shot_candidate(
+        self,
+        pass_action: BasketballAction,
+        subsequent_actions: List[BasketballAction],
+    ) -> Optional[BasketballAction]:
+        """判断一次传球后是否形成了可记为助攻的投篮。"""
+        assist_window_frames = 180
+
+        for action in subsequent_actions:
+            if action.start_frame < pass_action.end_frame:
+                continue
+            if action.start_frame - pass_action.end_frame > assist_window_frames:
+                break
+            if action.action_type != 'shoot':
+                continue
+            if action.shooter_id != pass_action.receiver_id:
+                continue
+            return action
+
+        return None
 
     def _build_single_track_result(
         self,
