@@ -1088,6 +1088,80 @@ class TacticRecognizerTests(SimpleTestCase):
         self.assertEqual(isolation.participants, [9])
         self.assertGreaterEqual(isolation.confidence, 0.6)
 
+    def test_tactic_recognizer_infers_sparse_fast_break_from_pass_shoot_sequence(self):
+        recognizer = TacticRecognizer(court_width=600, court_height=400)
+
+        player_tracks = [
+            Track(
+                track_id=1,
+                class_id=0,
+                class_name="person",
+                detections=[Detection((40, 260, 80, 340), 0.9, 0, "person", frame_index=300000)],
+                start_frame=300000,
+                end_frame=300000,
+            ),
+            Track(
+                track_id=2,
+                class_id=0,
+                class_name="person",
+                detections=[Detection((120, 240, 160, 320), 0.9, 0, "person", frame_index=300000)],
+                start_frame=300000,
+                end_frame=300000,
+            ),
+            Track(
+                track_id=9,
+                class_id=0,
+                class_name="person",
+                detections=[Detection((260, 120, 300, 200), 0.9, 0, "person", frame_index=300090)],
+                start_frame=300090,
+                end_frame=300090,
+            ),
+            Track(
+                track_id=46,
+                class_id=0,
+                class_name="person",
+                detections=[Detection((400, 240, 440, 320), 0.9, 0, "person", frame_index=300000)],
+                start_frame=300000,
+                end_frame=300000,
+            ),
+        ]
+
+        pass_action = BasketballAction(
+            action_type="pass",
+            start_frame=300000,
+            end_frame=300060,
+            confidence=0.3,
+            participants=[46, 9],
+            passer_id=46,
+            receiver_id=9,
+            position=(420.0, 260.0),
+        )
+        shoot_action = BasketballAction(
+            action_type="shoot",
+            start_frame=300090,
+            end_frame=300090,
+            confidence=0.24,
+            participants=[9],
+            shooter_id=9,
+            position=(290.0, 120.0),
+        )
+
+        tactics = recognizer.analyze_tracks_and_actions(
+            tracker=type(
+                "TrackerStub",
+                (),
+                {"get_player_tracks": lambda self: player_tracks},
+            )(),
+            actions=[pass_action, shoot_action],
+            fps=30.0,
+        )
+
+        tactic_types = [tactic.tactic_type for tactic in tactics]
+        self.assertIn("fast_break", tactic_types)
+        fast_break = next(tactic for tactic in tactics if tactic.tactic_type == "fast_break")
+        self.assertEqual(fast_break.participants, [9, 46])
+        self.assertGreater(fast_break.confidence, 0.4)
+
 
 class BehaviorRecognizerTests(SimpleTestCase):
     def test_behavior_recognizer_infers_sparse_actions_when_standard_detection_is_empty(self):

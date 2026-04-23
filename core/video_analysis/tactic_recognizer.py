@@ -235,6 +235,9 @@ class TacticRecognizer:
                 self.tactics.append(tactic)
                 logger.info(f"检测到快攻战术: {len(fast_break_players)}名球员参与, "
                            f"帧 {start_frame}-{end_frame}")
+
+        if not any(tactic.tactic_type == 'fast_break' for tactic in self.tactics):
+            self._infer_sparse_fast_break(actions)
     
     def _detect_zone_defense(self, player_tracks: List[Track], fps: float):
         """检测区域防守"""
@@ -458,6 +461,63 @@ class TacticRecognizer:
                     f"检测到单打战术: 球员{dribbler_id}, 帧 {isolation_frames[0]}-{isolation_frames[-1]}"
                 )
 
+    def _infer_sparse_fast_break(self, actions: List[BasketballAction]):
+        """基于稀疏动作序列推断快攻候选。"""
+        pass_actions = [action for action in actions if action.action_type == 'pass']
+        shoot_actions = [action for action in actions if action.action_type == 'shoot']
+
+        for pass_action in pass_actions:
+            if pass_action.receiver_id is None:
+                continue
+
+            follow_up_shot = next(
+                (
+                    shot
+                    for shot in shoot_actions
+                    if shot.shooter_id == pass_action.receiver_id
+                    and 0 <= shot.start_frame - pass_action.end_frame <= 120
+                ),
+                None,
+            )
+            if not follow_up_shot:
+                continue
+
+            participants = sorted(
+                {
+                    participant
+                    for participant in (pass_action.participants or []) + (follow_up_shot.participants or [])
+                    if participant is not None
+                }
+            )
+            if len(participants) < 2:
+                continue
+
+            position_shift = self._estimate_action_position_shift(pass_action.position, follow_up_shot.position)
+            if position_shift < max(self.court_width * 0.08, 90.0):
+                continue
+
+            tactic = BasketballTactic(
+                tactic_type='fast_break',
+                start_frame=pass_action.start_frame,
+                end_frame=follow_up_shot.end_frame,
+                confidence=min(0.72, 0.42 + position_shift / max(self.court_width, 1) * 0.2),
+                participants=participants,
+                description=f"快攻候选: 球员{pass_action.passer_id}推进后由球员{follow_up_shot.shooter_id}完成终结",
+                key_positions=[
+                    pass_action.position,
+                    follow_up_shot.position,
+                ] if pass_action.position and follow_up_shot.position else None,
+            )
+            self.tactics.append(tactic)
+            logger.info(
+                "检测到稀疏快攻战术: passer=%s shooter=%s frames=%s-%s",
+                pass_action.passer_id,
+                follow_up_shot.shooter_id,
+                pass_action.start_frame,
+                follow_up_shot.end_frame,
+            )
+            break
+
     def _collect_track_window_frames(
         self,
         track: Track,
@@ -506,6 +566,21 @@ class TacticRecognizer:
                 (current[1] - previous[1]) ** 2
             )
         return float(total_distance)
+
+    def _estimate_action_position_shift(
+        self,
+        start_position: Optional[Tuple[float, float]],
+        end_position: Optional[Tuple[float, float]],
+    ) -> float:
+        """估算两个动作位置之间的位移。"""
+        if not start_position or not end_position:
+            return 0.0
+        return float(
+            np.sqrt(
+                (end_position[0] - start_position[0]) ** 2 +
+                (end_position[1] - start_position[1]) ** 2
+            )
+        )
 
     def _create_court_regions(self) -> Dict[str, Tuple[float, float, float, float]]:
         """创建简化球场分区，供区域覆盖判断使用。"""
