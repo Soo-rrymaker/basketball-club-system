@@ -979,11 +979,19 @@ export default {
 
           return {
             ...item,
+            label: this.resolveHighlightLabel(item.key, item.label, metric),
             playerName: entry.player_name || '--',
             valueText: this.formatHighlightValue(metric, value, secondaryMetric, secondaryValue)
           }
         })
         .filter(item => item.playerName !== '--')
+    },
+
+    resolveHighlightLabel(key, defaultLabel, metric) {
+      if (key === 'top_scorer' && metric === 'field_goal_attempted') {
+        return '主要终结点'
+      }
+      return defaultLabel
     },
 
     getPlayerHighlightSummary() {
