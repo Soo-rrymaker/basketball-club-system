@@ -397,9 +397,13 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertEqual(len(result["event_timeline"]), 3)
         self.assertEqual(result["action_events"][0]["label"], "持球推进")
         self.assertEqual(result["action_events"][0]["time_label"], "00:10 - 00:12")
+        self.assertEqual(result["action_events"][0]["reliability_level"], "low")
+        self.assertEqual(result["action_events"][0]["reliability_label"], "低")
         self.assertEqual(result["action_events"][1]["description"], "球员46发起传球，目标球员9")
         self.assertEqual(result["tactic_events"][0]["label"], "快攻推进")
         self.assertEqual(result["tactic_events"][0]["time_label"], "00:12 - 00:14")
+        self.assertEqual(result["tactic_events"][0]["reliability_level"], "medium")
+        self.assertEqual(result["tactic_events"][0]["reliability_label"], "中")
         self.assertEqual(result["event_timeline"][0]["kind"], "action")
 
     def test_format_analysis_result_enriches_behavior_focused_player_metrics(self):

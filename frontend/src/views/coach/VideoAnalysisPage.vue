@@ -431,6 +431,13 @@
                         </div>
                         <div class="event-timeline-meta">
                           <div class="event-timeline-time">{{ event.time_label }}</div>
+                          <el-tag
+                            size="small"
+                            effect="plain"
+                            :type="getReliabilityTagType(event.reliability_level)"
+                            class="event-timeline-reliability">
+                            可靠性{{ event.reliability_label || '低' }}
+                          </el-tag>
                           <div class="event-timeline-seek">跳转回看</div>
                         </div>
                       </button>
@@ -1032,6 +1039,12 @@ export default {
       return kind === 'tactic' ? 'warning' : 'success'
     },
 
+    getReliabilityTagType(level) {
+      if (level === 'high') return 'success'
+      if (level === 'medium') return 'warning'
+      return 'info'
+    },
+
     seekToEvent(event) {
       this.seekToTime(event?.seek_time_seconds || 0)
     },
@@ -1562,6 +1575,10 @@ export default {
   font-weight: 600;
   color: #409eff;
   margin-bottom: 4px;
+}
+
+.event-timeline-reliability {
+  margin-bottom: 6px;
 }
 
 .event-timeline-seek {

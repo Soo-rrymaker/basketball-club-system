@@ -432,6 +432,8 @@ def format_action_events(actions: Any, video_info: Dict[str, Any]) -> List[Dict[
                 "seek_time_seconds": start_seconds,
                 "time_label": _format_time_range_label(start_seconds, end_seconds),
                 "confidence": round(_safe_float(action.get("confidence")), 2),
+                "reliability_level": _classify_reliability(_safe_float(action.get("confidence"))),
+                "reliability_label": _get_reliability_label(_classify_reliability(_safe_float(action.get("confidence")))),
                 "participants": action.get("participants") or [],
             }
         )
@@ -470,6 +472,8 @@ def format_tactic_events(tactics: Any, video_info: Dict[str, Any]) -> List[Dict[
                 "seek_time_seconds": start_seconds,
                 "time_label": _format_time_range_label(start_seconds, end_seconds),
                 "confidence": round(_safe_float(tactic.get("confidence")), 2),
+                "reliability_level": _classify_reliability(_safe_float(tactic.get("confidence"))),
+                "reliability_label": _get_reliability_label(_classify_reliability(_safe_float(tactic.get("confidence")))),
                 "participants": tactic.get("participants") or [],
             }
         )
@@ -1263,6 +1267,22 @@ def _format_seconds_label(seconds: float) -> str:
     if hours > 0:
         return f"{hours:02d}:{minutes:02d}:{remain_seconds:02d}"
     return f"{minutes:02d}:{remain_seconds:02d}"
+
+
+def _classify_reliability(confidence: float) -> str:
+    if confidence >= 0.7:
+        return "high"
+    if confidence >= 0.35:
+        return "medium"
+    return "low"
+
+
+def _get_reliability_label(level: str) -> str:
+    return {
+        "high": "高",
+        "medium": "中",
+        "low": "低",
+    }.get(level, "低")
 
 
 def _get_action_event_label(action_type: str) -> str:
