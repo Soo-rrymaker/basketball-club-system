@@ -964,9 +964,9 @@ export default {
       const items = [
         { key: 'top_scorer', label: '主要得分点' },
         { key: 'top_playmaker', label: '组织核心' },
+        { key: 'top_ball_handler', label: '持球推进点' },
         { key: 'top_rebounder', label: '篮板支点' },
-        { key: 'top_defender', label: '防守亮点' },
-        { key: 'top_ball_handler', label: '持球推进点' }
+        { key: 'top_defender', label: '防守亮点' }
       ]
 
       return items
