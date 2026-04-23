@@ -390,15 +390,32 @@ class TacticRecognizer:
             dribbler_id = dribble.participants[0] if dribble.participants else None
             if not dribbler_id:
                 continue
-            
+
+            dribbler_track = next((t for t in player_tracks if t.track_id == dribbler_id), None)
+            if not dribbler_track:
+                continue
+
+            candidate_frames = self._collect_track_window_frames(
+                dribbler_track,
+                dribble.start_frame,
+                dribble.end_frame,
+                step=5,
+            )
+            if len(candidate_frames) < 2:
+                continue
+
+            dribbler_movement = self._estimate_track_window_movement(
+                dribbler_track,
+                dribble.start_frame,
+                dribble.end_frame,
+            )
+            if dribbler_movement < max(60.0, self.court_width * 0.06):
+                continue
+             
             # 检查其他球员是否远离运球者
             isolation_frames = []
-            
-            for frame in range(dribble.start_frame, dribble.end_frame + 1, 5):
-                dribbler_track = next((t for t in player_tracks if t.track_id == dribbler_id), None)
-                if not dribbler_track:
-                    continue
 
+            for frame in candidate_frames:
                 dribbler_pos = dribbler_track.get_position_at_frame(frame)
                 if not dribbler_pos:
                     continue
@@ -423,12 +440,15 @@ class TacticRecognizer:
                 if checked_players >= 2 and far_teammates >= max(2, checked_players // 2):
                     isolation_frames.append(frame)
 
-            if len(isolation_frames) >= 3:
+            isolation_ratio = len(isolation_frames) / max(len(candidate_frames), 1)
+            if len(isolation_frames) >= 3 or (
+                len(candidate_frames) <= 3 and len(isolation_frames) >= 2 and isolation_ratio >= 0.66
+            ):
                 tactic = BasketballTactic(
                     tactic_type='isolation',
                     start_frame=isolation_frames[0],
                     end_frame=isolation_frames[-1],
-                    confidence=min(1.0, len(isolation_frames) / 6),
+                    confidence=min(1.0, 0.45 + isolation_ratio * 0.4),
                     participants=[dribbler_id],
                     description=f"单打: 球员{dribbler_id}持球创造空间",
                     key_positions=None,
@@ -437,6 +457,55 @@ class TacticRecognizer:
                 logger.info(
                     f"检测到单打战术: 球员{dribbler_id}, 帧 {isolation_frames[0]}-{isolation_frames[-1]}"
                 )
+
+    def _collect_track_window_frames(
+        self,
+        track: Track,
+        start_frame: int,
+        end_frame: int,
+        step: int = 5,
+    ) -> List[int]:
+        """优先使用真实检测帧，兼容稀疏采样轨迹。"""
+        detected_frames = [
+            frame
+            for frame in track.get_frames()
+            if start_frame <= frame <= end_frame
+        ]
+        if detected_frames:
+            frames = set(detected_frames)
+            frames.add(start_frame)
+            frames.add(end_frame)
+            return sorted(frames)
+
+        return list(range(start_frame, end_frame + 1, max(step, 1)))
+
+    def _estimate_track_window_movement(
+        self,
+        track: Track,
+        start_frame: int,
+        end_frame: int,
+    ) -> float:
+        """估算轨迹在时间窗内的累计位移。"""
+        frames = self._collect_track_window_frames(track, start_frame, end_frame, step=5)
+        if len(frames) < 2:
+            return 0.0
+
+        points = []
+        for frame in frames:
+            position = track.get_position_at_frame(frame)
+            if position:
+                points.append(position)
+
+        if len(points) < 2:
+            return 0.0
+
+        total_distance = 0.0
+        for previous, current in zip(points, points[1:]):
+            total_distance += np.sqrt(
+                (current[0] - previous[0]) ** 2 +
+                (current[1] - previous[1]) ** 2
+            )
+        return float(total_distance)
 
     def _create_court_regions(self) -> Dict[str, Tuple[float, float, float, float]]:
         """创建简化球场分区，供区域覆盖判断使用。"""
@@ -452,6 +521,14 @@ class TacticRecognizer:
             'middle_frontcourt': (third_width, half_height, third_width * 2, height),
             'right_frontcourt': (third_width * 2, half_height, width, height),
         }
+
+    def _get_court_region(self, position: Tuple[float, float]) -> Optional[str]:
+        """根据位置返回所属球场分区。"""
+        x, y = position
+        for region_name, (min_x, min_y, max_x, max_y) in self.court_regions.items():
+            if min_x <= x < max_x and min_y <= y < max_y:
+                return region_name
+        return None
 
     def clear_tactics(self):
         """清空已识别战术。"""

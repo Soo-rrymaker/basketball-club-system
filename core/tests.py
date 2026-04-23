@@ -1016,6 +1016,78 @@ class TacticRecognizerTests(SimpleTestCase):
         recognizer.clear_tactics()
         self.assertEqual(recognizer.tactics, [])
 
+    def test_tactic_recognizer_detects_sparse_isolation_from_real_track_frames(self):
+        recognizer = TacticRecognizer(court_width=600, court_height=400)
+
+        ball_handler = Track(
+            track_id=9,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((250, 160, 290, 240), 0.92, 0, "person", frame_index=100),
+                Detection((310, 160, 350, 240), 0.92, 0, "person", frame_index=130),
+            ],
+            start_frame=100,
+            end_frame=130,
+        )
+        teammate_one = Track(
+            track_id=4,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((40, 40, 80, 120), 0.9, 0, "person", frame_index=100),
+                Detection((50, 40, 90, 120), 0.9, 0, "person", frame_index=130),
+            ],
+            start_frame=100,
+            end_frame=130,
+        )
+        teammate_two = Track(
+            track_id=6,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((500, 300, 540, 380), 0.9, 0, "person", frame_index=100),
+                Detection((510, 300, 550, 380), 0.9, 0, "person", frame_index=130),
+            ],
+            start_frame=100,
+            end_frame=130,
+        )
+        teammate_three = Track(
+            track_id=12,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((520, 40, 560, 120), 0.9, 0, "person", frame_index=100),
+                Detection((530, 40, 570, 120), 0.9, 0, "person", frame_index=130),
+            ],
+            start_frame=100,
+            end_frame=130,
+        )
+        dribble = BasketballAction(
+            action_type="dribble",
+            start_frame=100,
+            end_frame=130,
+            confidence=0.28,
+            participants=[9],
+            ball_track_id=21,
+        )
+
+        tactics = recognizer.analyze_tracks_and_actions(
+            tracker=type(
+                "TrackerStub",
+                (),
+                {"get_player_tracks": lambda self: [ball_handler, teammate_one, teammate_two, teammate_three]},
+            )(),
+            actions=[dribble],
+            fps=30.0,
+        )
+
+        tactic_types = [tactic.tactic_type for tactic in tactics]
+        self.assertIn("isolation", tactic_types)
+        isolation = next(tactic for tactic in tactics if tactic.tactic_type == "isolation")
+        self.assertEqual(isolation.participants, [9])
+        self.assertGreaterEqual(isolation.confidence, 0.6)
+
 
 class BehaviorRecognizerTests(SimpleTestCase):
     def test_behavior_recognizer_infers_sparse_actions_when_standard_detection_is_empty(self):
