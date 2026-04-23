@@ -373,6 +373,18 @@
                   </el-row>
                 </div>
 
+                <div class="action-summary" v-if="getTacticSummaryItems().length">
+                  <h4>战术识别摘要</h4>
+                  <el-row :gutter="16">
+                    <el-col :span="6" v-for="item in getTacticSummaryItems()" :key="item.key">
+                      <el-card shadow="hover" class="action-card">
+                        <div class="action-name">{{ item.label }}</div>
+                        <div class="action-value">{{ item.value }}</div>
+                      </el-card>
+                    </el-col>
+                  </el-row>
+                </div>
+
                 <div class="player-highlights" v-if="getPlayerHighlightItems().length">
                   <h4>球员亮点</h4>
                   <el-row :gutter="16">
@@ -918,6 +930,24 @@ export default {
       ]
 
       return actionMap
+        .map(item => ({
+          ...item,
+          value: summary[item.key] || 0
+        }))
+        .filter(item => item.value > 0)
+    },
+
+    getTacticSummaryItems() {
+      const summary = this.currentAnalysis?.detection_results?.tactics_recognized || {}
+      const tacticMap = [
+        { key: 'pick_and_roll', label: '挡拆识别' },
+        { key: 'fast_break', label: '快攻识别' },
+        { key: 'zone_defense', label: '区域联防' },
+        { key: 'man_to_man', label: '人盯人' },
+        { key: 'isolation', label: '单打识别' }
+      ]
+
+      return tacticMap
         .map(item => ({
           ...item,
           value: summary[item.key] || 0
