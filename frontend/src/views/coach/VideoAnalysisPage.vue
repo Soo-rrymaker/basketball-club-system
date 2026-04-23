@@ -276,25 +276,11 @@
                         <span class="label">分析完成时间：</span>
                         <span class="value">{{ formatDateTime(currentAnalysis.completed_at) }}</span>
                       </div>
-                      <div class="summary-item">
-                        <span class="label">结果来源：</span>
-                        <span class="value">
-                          {{ getResultSourceLabel(getCurrentResultSource()) }}
-                        </span>
-                      </div>
                       <div
                         v-if="isCurrentFallbackResult() && getCurrentFailureReason()"
                         class="summary-item source-reason">
                         <span class="label">回退原因：</span>
                         <span class="value">{{ getCurrentFailureReason() }}</span>
-                      </div>
-                      <div v-if="getCurrentResultStage()" class="summary-item">
-                        <span class="label">处理阶段：</span>
-                        <span class="value">{{ getResultStageLabel(getCurrentResultStage()) }}</span>
-                      </div>
-                      <div v-if="getCurrentSamplingMode()" class="summary-item">
-                        <span class="label">分析策略：</span>
-                        <span class="value">{{ getSamplingModeLabel(getCurrentSamplingMode()) }}</span>
                       </div>
                       <div v-if="getCurrentSamplingFrameInterval()" class="summary-item">
                         <span class="label">采样间隔：</span>
@@ -303,10 +289,6 @@
                       <div v-if="getCurrentSampledFrameCount()" class="summary-item">
                         <span class="label">实际采样帧数：</span>
                         <span class="value">{{ getCurrentSampledFrameCount() }} 帧</span>
-                      </div>
-                      <div v-if="getCurrentResultReliabilityLabel()" class="summary-item">
-                        <span class="label">整体可靠性：</span>
-                        <span class="value">{{ getCurrentResultReliabilityLabel() }}</span>
                       </div>
                       <div v-if="getCurrentResultReliabilityDescription()" class="summary-hint-block">
                         {{ getCurrentResultReliabilityDescription() }}
@@ -332,10 +314,6 @@
                       <div class="summary-item">
                         <span class="label">分析准确率：</span>
                         <span class="value">{{ (currentAnalysis.detection_results?.accuracy || 0) * 100 }}%</span>
-                      </div>
-                      <div v-if="getCurrentResultReliabilityLabel()" class="summary-item">
-                        <span class="label">结果等级：</span>
-                        <span class="value">{{ getCurrentResultReliabilityLabel() }}</span>
                       </div>
                     </el-card>
                   </el-col>
