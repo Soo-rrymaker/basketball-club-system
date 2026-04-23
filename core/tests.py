@@ -336,6 +336,50 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertIn("挡拆后的出球选择", recommendations)
         self.assertIn("快攻落位和终结效率", recommendations)
 
+    def test_format_analysis_result_surfaces_isolation_ball_handler_summary(self):
+        analysis_results = {
+            "tracks": [
+                {
+                    "track_id": 9,
+                    "player_name": "Player 9",
+                    "team": "team_b",
+                    "points": 2,
+                    "field_goal_made": 1,
+                    "field_goal_attempted": 2,
+                    "action_counts": {"dribble": 1, "shoot": 1},
+                    "total_distance": 220.0,
+                },
+                {
+                    "track_id": 46,
+                    "player_name": "Player 46",
+                    "team": "team_a",
+                    "points": 0,
+                    "field_goal_made": 0,
+                    "field_goal_attempted": 1,
+                    "action_counts": {"pass": 1},
+                    "total_distance": 140.0,
+                },
+            ],
+            "actions": [
+                {"action_type": "dribble", "participants": [9]},
+                {"action_type": "shoot", "participants": [9], "shooter_id": 9},
+            ],
+            "tactics": [
+                {"tactic_type": "isolation"},
+            ],
+        }
+
+        result = format_analysis_result(analysis_results)
+        key_insights = " ".join(result["analysis_summary"]["key_insights"])
+        highlight_summary = " ".join(result["player_highlights"]["summary"])
+        recommendations = " ".join(result["analysis_summary"]["recommendations"])
+
+        self.assertEqual(result["tactics_recognized"]["isolation"], 1)
+        self.assertIn("单打处理", key_insights)
+        self.assertIn("Player 9在当前片段承担了更多持球单打发起", key_insights)
+        self.assertIn("Player 9在当前片段承担了更多持球单打发起", highlight_summary)
+        self.assertIn("平衡单打发起和外线接应", recommendations)
+
     def test_format_analysis_result_uses_tracking_activity_when_actions_are_sparse(self):
         analysis_results = {
             "statistics": {

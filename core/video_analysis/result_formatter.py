@@ -455,6 +455,10 @@ def format_analysis_summary(
         recommendations.append("建议关注区域轮转与弱侧补位的及时性。")
     if tactics_recognized.get("isolation", 0) > 0:
         key_insights.append("片段中存在较明显的单打处理。")
+        if _safe_int((top_ball_handler.get("action_counts") or {}).get("dribble")) > 0:
+            key_insights.append(
+                f"{top_ball_handler.get('player_name', '该球员')}在当前片段承担了更多持球单打发起。"
+            )
         recommendations.append("建议平衡单打发起和外线接应，避免进攻停滞。")
 
     if action_count == 0 and total_points == 0 and player_stats:
@@ -616,6 +620,13 @@ def format_player_highlights(
         summary.append(
             f"快攻推进更多由{top_playmaker.get('player_name', '该球员')}发起，"
             f"并由{top_scorer.get('player_name', '该球员')}完成终结。"
+        )
+    if (
+        tactics_recognized.get("isolation", 0) > 0
+        and _safe_int((top_ball_handler.get("action_counts") or {}).get("dribble")) > 0
+    ):
+        summary.append(
+            f"{top_ball_handler.get('player_name', '该球员')}在当前片段承担了更多持球单打发起。"
         )
 
     defender_score = _safe_int(top_defender.get("steals")) + _safe_int(top_defender.get("blocks"))
