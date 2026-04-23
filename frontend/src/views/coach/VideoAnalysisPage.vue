@@ -199,6 +199,15 @@
           </div>
           <div v-if="getCurrentResultNotice()" class="result-notice-card">
             <div class="result-notice-title">分析说明</div>
+            <div v-if="getCurrentResultStatusItems().length" class="result-status-grid">
+              <div
+                v-for="item in getCurrentResultStatusItems()"
+                :key="item.key"
+                class="result-status-item">
+                <span class="result-status-label">{{ item.label }}</span>
+                <span class="result-status-value">{{ item.value }}</span>
+              </div>
+            </div>
             <div class="result-notice-text">{{ getCurrentResultNotice() }}</div>
           </div>
         </div>
@@ -1152,6 +1161,33 @@ export default {
       return '当前结果可用于辅助回看视频、定位关键事件和理解球员角色，建议结合事件时间轴与可靠性标签一起解读。'
     },
 
+    getCurrentResultStatusItems() {
+      const items = [
+        {
+          key: 'source',
+          label: '结果类型',
+          value: this.getResultSourceLabel(this.getCurrentResultSource())
+        },
+        {
+          key: 'stage',
+          label: '处理阶段',
+          value: this.getCurrentResultStage() ? this.getResultStageLabel(this.getCurrentResultStage()) : ''
+        },
+        {
+          key: 'sampling',
+          label: '分析策略',
+          value: this.getCurrentSamplingMode() ? this.getSamplingModeLabel(this.getCurrentSamplingMode()) : ''
+        },
+        {
+          key: 'reliability',
+          label: '整体可靠性',
+          value: this.getCurrentResultReliabilityLabel()
+        }
+      ]
+
+      return items.filter(item => item.value)
+    },
+
     getCurrentInterpretationHint() {
       const source = this.getCurrentResultSource()
       if (source === 'fallback') {
@@ -1538,6 +1574,34 @@ export default {
   font-size: 13px;
   line-height: 1.7;
   color: #606266;
+}
+
+.result-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.result-status-item {
+  padding: 10px 12px;
+  background: #ffffff;
+  border-radius: 8px;
+  border: 1px solid #e4ecf7;
+}
+
+.result-status-label {
+  display: block;
+  font-size: 12px;
+  color: #909399;
+  margin-bottom: 4px;
+}
+
+.result-status-value {
+  display: block;
+  font-size: 13px;
+  color: #303133;
+  font-weight: 600;
 }
 
 .summary-content {
