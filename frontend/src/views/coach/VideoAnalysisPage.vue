@@ -193,6 +193,10 @@
               回退原因：{{ getCurrentFailureReason() }}
             </span>
           </div>
+          <div v-if="getCurrentResultNotice()" class="result-notice-card">
+            <div class="result-notice-title">分析说明</div>
+            <div class="result-notice-text">{{ getCurrentResultNotice() }}</div>
+          </div>
         </div>
         
         <div class="results-content" v-if="currentAnalysis.detection_results">
@@ -286,6 +290,9 @@
                       <div v-if="getCurrentSampledFrameCount()" class="summary-item">
                         <span class="label">实际采样帧数：</span>
                         <span class="value">{{ getCurrentSampledFrameCount() }} 帧</span>
+                      </div>
+                      <div v-if="getCurrentInterpretationHint()" class="summary-hint-block">
+                        {{ getCurrentInterpretationHint() }}
                       </div>
                     </el-card>
                   </el-col>
@@ -1078,6 +1085,43 @@ export default {
       return '未知结果来源'
     },
 
+    getCurrentResultNotice() {
+      const source = this.getCurrentResultSource()
+      const samplingMode = this.getCurrentSamplingMode()
+      const sampledFrames = this.getCurrentSampledFrameCount()
+      const failureReason = this.getCurrentFailureReason()
+
+      if (source === 'fallback') {
+        const reasonText = failureReason ? `本次真实分析未能稳定完成，系统已自动回退到模拟结果以保证页面可查看。回退原因：${failureReason}。` : '本次真实分析未能稳定完成，系统已自动回退到模拟结果以保证页面可查看。'
+        return `${reasonText} 当前页面中的时间轴、球员亮点和统计更适合用于演示系统流程，不建议按真实比赛结论解读。`
+      }
+
+      if (source === 'real') {
+        if (samplingMode === 'extreme_sampling' || samplingMode === 'very_large_video') {
+          return `本次结果来自真实视频识别，但由于视频体积较大，系统采用了 ${this.getSamplingModeLabel(samplingMode)}。当前结论更适合辅助回看片段和定位关键事件，动作与战术结果请结合时间轴可靠性一起解读。`
+        }
+
+        if (sampledFrames > 0) {
+          return '本次结果来自真实视频识别，当前页面适合用于回看片段、查看动作事件和辅助判断球员角色。若某些传统技术统计偏少，请优先参考行为指标和事件时间轴。'
+        }
+      }
+
+      return '当前结果可用于辅助回看视频、定位关键事件和理解球员角色，建议结合事件时间轴与可靠性标签一起解读。'
+    },
+
+    getCurrentInterpretationHint() {
+      const source = this.getCurrentResultSource()
+      if (source === 'fallback') {
+        return '提示：当前为模拟兜底结果，适合演示系统流程与页面联动，不建议作为真实比赛分析结论。'
+      }
+
+      if (this.getCurrentSamplingMode()) {
+        return '提示：当前结果已结合采样分析策略生成。采样越保守，越适合用于事件定位、片段回看和角色判断，不宜过度解读为完整技术统计。'
+      }
+
+      return '提示：当前结果更适合用于辅助回看视频和理解事件脉络，传统得分、助攻、篮板等字段仅作参考。'
+    },
+
     getResultStageLabel(stage) {
       if (stage === 'completed') return '真实分析完成'
       if (stage === 'fallback_completed') return '已回退并完成'
@@ -1399,6 +1443,27 @@ export default {
   color: #909399;
 }
 
+.result-notice-card {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: #f4f8ff;
+  border: 1px solid #d9ecff;
+  border-radius: 10px;
+}
+
+.result-notice-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 6px;
+}
+
+.result-notice-text {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #606266;
+}
+
 .summary-content {
   padding: 10px 0;
 }
@@ -1611,6 +1676,16 @@ export default {
   text-align: right;
   white-space: normal;
   word-break: break-word;
+}
+
+.summary-hint-block {
+  margin-top: 14px;
+  padding: 10px 12px;
+  background: #fafafa;
+  border-radius: 8px;
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.7;
 }
 
 .technical-analysis {
