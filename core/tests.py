@@ -26,6 +26,7 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertEqual(result["player_stats"], [])
         self.assertIn("team_a", result["team_stats"])
         self.assertIn("team_b", result["team_stats"])
+        self.assertIn("tactics_recognized", result)
         self.assertIn("analysis_summary", result)
         self.assertIn("key_insights", result["analysis_summary"])
         self.assertIn("recommendations", result["analysis_summary"])
@@ -287,6 +288,48 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertTrue(result["team_comparison"]["summary"])
         self.assertIn("Player 3是当前片段的主要得分点", " ".join(result["player_highlights"]["summary"]))
         self.assertEqual(result["player_highlights"]["top_rebounder"]["player_name"], "Player 9")
+
+    def test_format_analysis_result_surfaces_tactic_summary(self):
+        analysis_results = {
+            "tracks": [
+                {
+                    "track_id": 8,
+                    "player_name": "Player 8",
+                    "team": "team_a",
+                    "points": 6,
+                    "field_goal_made": 3,
+                    "field_goal_attempted": 5,
+                },
+                {
+                    "track_id": 11,
+                    "player_name": "Player 11",
+                    "team": "team_b",
+                    "points": 4,
+                    "field_goal_made": 2,
+                    "field_goal_attempted": 5,
+                },
+            ],
+            "actions": [
+                {"action_type": "pass"},
+                {"action_type": "shoot"},
+            ],
+            "tactics": [
+                {"tactic_type": "pick_and_roll"},
+                {"tactic_type": "fast_break"},
+                {"tactic_type": "pick_and_roll"},
+            ],
+        }
+
+        result = format_analysis_result(analysis_results)
+        key_insights = " ".join(result["analysis_summary"]["key_insights"])
+        recommendations = " ".join(result["analysis_summary"]["recommendations"])
+
+        self.assertEqual(result["tactics_recognized"]["pick_and_roll"], 2)
+        self.assertEqual(result["tactics_recognized"]["fast_break"], 1)
+        self.assertIn("挡拆配合迹象", key_insights)
+        self.assertIn("快攻推进迹象", key_insights)
+        self.assertIn("挡拆后的出球选择", recommendations)
+        self.assertIn("快攻落位和终结效率", recommendations)
 
     def test_format_analysis_result_uses_tracking_activity_when_actions_are_sparse(self):
         analysis_results = {

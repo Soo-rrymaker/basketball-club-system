@@ -26,6 +26,7 @@ def build_default_result() -> Dict[str, Any]:
             "team_b": _build_empty_team_stats(),
         },
         "actions_recognized": {},
+        "tactics_recognized": {},
         "analysis_summary": {
             "key_insights": [],
             "recommendations": [],
@@ -71,14 +72,19 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
         analysis_results.get("tracks") or statistics.get("player_summaries") or []
     )
     actions = analysis_results.get("actions") or []
+    tactics = analysis_results.get("tactics") or []
 
     player_stats = _normalize_player_stats(format_player_stats(tracks))
     team_stats = _normalize_team_stats(format_team_stats(player_stats))
     actions_recognized = format_action_summary(actions or action_stats.get("action_counts") or {})
+    tactics_recognized = format_tactic_summary(
+        tactics or (statistics.get("tactic_stats") or {}).get("tactic_types") or {}
+    )
     analysis_summary = format_analysis_summary(
         player_stats=player_stats,
         team_stats=team_stats,
         actions_recognized=actions_recognized,
+        tactics_recognized=tactics_recognized,
     )
     team_comparison = format_team_comparison(team_stats)
     player_highlights = format_player_highlights(player_stats)
@@ -86,6 +92,7 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     result["player_stats"] = player_stats
     result["team_stats"] = team_stats
     result["actions_recognized"] = actions_recognized
+    result["tactics_recognized"] = tactics_recognized
     result["analysis_summary"] = analysis_summary
     result["team_comparison"] = team_comparison
     result["player_highlights"] = player_highlights
@@ -271,10 +278,41 @@ def format_action_summary(actions: Any) -> Dict[str, int]:
     return summary
 
 
+def format_tactic_summary(tactics: Any) -> Dict[str, int]:
+    """将战术列表或战术字典统一汇总为计数字典。"""
+    tactic_aliases = {
+        "pick_and_roll": "pick_and_roll",
+        "fast_break": "fast_break",
+        "zone_defense": "zone_defense",
+        "man_to_man": "man_to_man",
+        "isolation": "isolation",
+    }
+
+    if isinstance(tactics, dict):
+        normalized: Dict[str, int] = {}
+        for key, value in tactics.items():
+            normalized_key = tactic_aliases.get(str(key), str(key))
+            normalized[normalized_key] = normalized.get(normalized_key, 0) + _safe_int(value)
+        return normalized
+
+    if not isinstance(tactics, list):
+        return {}
+
+    summary: Dict[str, int] = {}
+    for tactic in tactics:
+        if not isinstance(tactic, dict):
+            continue
+        tactic_type = tactic.get("tactic_type") or tactic.get("type") or "unknown"
+        tactic_type = tactic_aliases.get(str(tactic_type), str(tactic_type))
+        summary[tactic_type] = summary.get(tactic_type, 0) + 1
+    return summary
+
+
 def format_analysis_summary(
     player_stats: List[Dict[str, Any]],
     team_stats: Dict[str, Dict[str, Any]],
     actions_recognized: Dict[str, int],
+    tactics_recognized: Dict[str, int],
 ) -> Dict[str, List[str]]:
     """生成更贴近篮球场景的分析摘要。"""
     key_insights: List[str] = []
@@ -384,6 +422,19 @@ def format_analysis_summary(
             )
         if actions_recognized.get("dribbling", 0) > actions_recognized.get("passing", 0):
             recommendations.append("建议在持球创造与快速出球之间找到更好的平衡。")
+
+    if tactics_recognized.get("fast_break", 0) > 0:
+        key_insights.append("片段中识别到快攻推进迹象。")
+        recommendations.append("建议结合回放关注快攻落位和终结效率。")
+    if tactics_recognized.get("pick_and_roll", 0) > 0:
+        key_insights.append("片段中识别到挡拆配合迹象。")
+        recommendations.append("建议继续评估挡拆后的出球选择和顺下时机。")
+    if tactics_recognized.get("zone_defense", 0) > 0:
+        key_insights.append("片段中出现了区域联防站位特征。")
+        recommendations.append("建议关注区域轮转与弱侧补位的及时性。")
+    if tactics_recognized.get("isolation", 0) > 0:
+        key_insights.append("片段中存在较明显的单打处理。")
+        recommendations.append("建议平衡单打发起和外线接应，避免进攻停滞。")
 
     if action_count == 0 and total_points == 0 and player_stats:
         average_movement = sum(_safe_float(item.get("total_distance")) for item in player_stats) / max(player_count, 1)
