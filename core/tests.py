@@ -293,20 +293,22 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         analysis_results = {
             "tracks": [
                 {
-                    "track_id": 8,
-                    "player_name": "Player 8",
+                    "track_id": 46,
+                    "player_name": "Player 46",
                     "team": "team_a",
-                    "points": 6,
-                    "field_goal_made": 3,
-                    "field_goal_attempted": 5,
+                    "points": 0,
+                    "field_goal_made": 0,
+                    "field_goal_attempted": 1,
+                    "action_counts": {"pass": 1},
                 },
                 {
-                    "track_id": 11,
-                    "player_name": "Player 11",
+                    "track_id": 9,
+                    "player_name": "Player 9",
                     "team": "team_b",
                     "points": 4,
                     "field_goal_made": 2,
-                    "field_goal_attempted": 5,
+                    "field_goal_attempted": 3,
+                    "action_counts": {"shoot": 1},
                 },
             ],
             "actions": [
@@ -323,11 +325,14 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         result = format_analysis_result(analysis_results)
         key_insights = " ".join(result["analysis_summary"]["key_insights"])
         recommendations = " ".join(result["analysis_summary"]["recommendations"])
+        highlight_summary = " ".join(result["player_highlights"]["summary"])
 
         self.assertEqual(result["tactics_recognized"]["pick_and_roll"], 2)
         self.assertEqual(result["tactics_recognized"]["fast_break"], 1)
         self.assertIn("挡拆配合迹象", key_insights)
         self.assertIn("快攻推进迹象", key_insights)
+        self.assertIn("由Player 46发起，并由Player 9完成终结", key_insights)
+        self.assertIn("由Player 46发起，并由Player 9完成终结", highlight_summary)
         self.assertIn("挡拆后的出球选择", recommendations)
         self.assertIn("快攻落位和终结效率", recommendations)
 

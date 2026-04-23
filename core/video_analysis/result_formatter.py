@@ -87,7 +87,10 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
         tactics_recognized=tactics_recognized,
     )
     team_comparison = format_team_comparison(team_stats)
-    player_highlights = format_player_highlights(player_stats)
+    player_highlights = format_player_highlights(
+        player_stats,
+        tactics_recognized=tactics_recognized,
+    )
 
     result["player_stats"] = player_stats
     result["team_stats"] = team_stats
@@ -425,6 +428,24 @@ def format_analysis_summary(
 
     if tactics_recognized.get("fast_break", 0) > 0:
         key_insights.append("片段中识别到快攻推进迹象。")
+        top_passer = max(
+            player_stats,
+            key=lambda item: _safe_int((item.get("action_counts") or {}).get("pass")),
+            default={},
+        )
+        top_shooter = max(
+            player_stats,
+            key=lambda item: _safe_int((item.get("action_counts") or {}).get("shoot")),
+            default={},
+        )
+        if (
+            _safe_int((top_passer.get("action_counts") or {}).get("pass")) > 0
+            and _safe_int((top_shooter.get("action_counts") or {}).get("shoot")) > 0
+        ):
+            key_insights.append(
+                f"这次快攻更多由{top_passer.get('player_name', '该球员')}发起，并由"
+                f"{top_shooter.get('player_name', '该球员')}完成终结。"
+            )
         recommendations.append("建议结合回放关注快攻落位和终结效率。")
     if tactics_recognized.get("pick_and_roll", 0) > 0:
         key_insights.append("片段中识别到挡拆配合迹象。")
@@ -508,7 +529,10 @@ def format_team_comparison(team_stats: Dict[str, Dict[str, Any]]) -> Dict[str, A
     }
 
 
-def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, Any]:
+def format_player_highlights(
+    player_stats: List[Dict[str, Any]],
+    tactics_recognized: Dict[str, int] | None = None,
+) -> Dict[str, Any]:
     """生成球员层面的亮点摘要。"""
     if not player_stats:
         return {
@@ -519,6 +543,8 @@ def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, An
             "top_defender": {},
             "summary": [],
         }
+
+    tactics_recognized = tactics_recognized or {}
 
     top_scorer = max(
         player_stats,
@@ -580,6 +606,16 @@ def format_player_highlights(player_stats: List[Dict[str, Any]]) -> Dict[str, An
         summary.append(
             f"{top_rebounder.get('player_name', '该球员')}在当前片段跑动更积极，累计移动约 "
             f"{round(_safe_float(top_rebounder.get('total_distance')), 1)} 像素。"
+        )
+
+    if (
+        tactics_recognized.get("fast_break", 0) > 0
+        and _safe_int((top_playmaker.get("action_counts") or {}).get("pass")) > 0
+        and _safe_int((top_scorer.get("action_counts") or {}).get("shoot")) > 0
+    ):
+        summary.append(
+            f"快攻推进更多由{top_playmaker.get('player_name', '该球员')}发起，"
+            f"并由{top_scorer.get('player_name', '该球员')}完成终结。"
         )
 
     defender_score = _safe_int(top_defender.get("steals")) + _safe_int(top_defender.get("blocks"))
