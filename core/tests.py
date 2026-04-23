@@ -27,6 +27,9 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertIn("team_a", result["team_stats"])
         self.assertIn("team_b", result["team_stats"])
         self.assertIn("tactics_recognized", result)
+        self.assertIn("action_events", result)
+        self.assertIn("tactic_events", result)
+        self.assertIn("event_timeline", result)
         self.assertIn("analysis_summary", result)
         self.assertIn("key_insights", result["analysis_summary"])
         self.assertIn("recommendations", result["analysis_summary"])
@@ -335,6 +338,68 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertIn("由Player 46发起，并由Player 9完成终结", highlight_summary)
         self.assertIn("挡拆后的出球选择", recommendations)
         self.assertIn("快攻落位和终结效率", recommendations)
+
+    def test_format_analysis_result_builds_timeline_ready_events(self):
+        analysis_results = {
+            "video_info": {
+                "fps": 30.0,
+            },
+            "tracks": [
+                {
+                    "track_id": 46,
+                    "player_name": "Player 46",
+                    "team": "team_a",
+                    "action_counts": {"pass": 1},
+                },
+                {
+                    "track_id": 9,
+                    "player_name": "Player 9",
+                    "team": "team_b",
+                    "field_goal_attempted": 1,
+                    "action_counts": {"shoot": 1, "dribble": 1},
+                },
+            ],
+            "actions": [
+                {
+                    "action_type": "dribble",
+                    "start_frame": 300,
+                    "end_frame": 360,
+                    "participants": [9],
+                    "confidence": 0.18,
+                },
+                {
+                    "action_type": "pass",
+                    "start_frame": 360,
+                    "end_frame": 420,
+                    "participants": [46, 9],
+                    "passer_id": 46,
+                    "receiver_id": 9,
+                    "confidence": 0.28,
+                },
+            ],
+            "tactics": [
+                {
+                    "tactic_type": "fast_break",
+                    "start_frame": 360,
+                    "end_frame": 420,
+                    "description": "快攻候选",
+                    "participants": [46, 9],
+                    "confidence": 0.51,
+                }
+            ],
+        }
+
+        result = format_analysis_result(analysis_results)
+
+        self.assertEqual(len(result["action_events"]), 2)
+        self.assertEqual(len(result["tactic_events"]), 1)
+        self.assertEqual(len(result["event_timeline"]), 3)
+        self.assertEqual(result["action_events"][0]["label"], "持球推进")
+        self.assertEqual(result["action_events"][0]["time_label"], "00:10 - 00:12")
+        self.assertEqual(result["action_events"][1]["description"], "球员46发起传球，目标球员9")
+        self.assertEqual(result["tactic_events"][0]["label"], "快攻推进")
+        self.assertEqual(result["tactic_events"][0]["time_label"], "00:12 - 00:14")
+        self.assertEqual(result["event_timeline"][0]["kind"], "action")
 
     def test_format_analysis_result_surfaces_isolation_ball_handler_summary(self):
         analysis_results = {

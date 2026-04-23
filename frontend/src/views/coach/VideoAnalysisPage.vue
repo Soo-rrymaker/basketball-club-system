@@ -196,6 +196,25 @@
         </div>
         
         <div class="results-content" v-if="currentAnalysis.detection_results">
+          <div class="analysis-video-section" v-if="getCurrentVideoUrl()">
+            <el-card>
+              <template #header>
+                <div class="video-section-header">
+                  <span>比赛录像回看</span>
+                  <span class="video-section-hint">点击下方事件可直接跳转到对应时间点</span>
+                </div>
+              </template>
+              <video
+                ref="analysisVideo"
+                class="analysis-video-player"
+                controls
+                preload="metadata"
+                :src="getCurrentVideoUrl()"
+                @loadedmetadata="handleVideoMetadataLoaded">
+              </video>
+            </el-card>
+          </div>
+
           <el-tabs v-model="activeTab">
             <el-tab-pane label="球员统计" name="player_stats">
               <el-table :data="playerStats" border>
@@ -345,6 +364,36 @@
                     </ul>
                   </el-card>
                 </div>
+
+                <div v-if="hasEventTimeline()" class="analysis-summary-section">
+                  <el-card>
+                    <template #header>
+                      <div>事件时间轴</div>
+                    </template>
+                    <div class="event-timeline">
+                      <button
+                        v-for="event in getEventTimeline()"
+                        :key="event.id"
+                        type="button"
+                        class="event-timeline-item"
+                        @click="seekToEvent(event)">
+                        <div class="event-timeline-main">
+                          <div class="event-timeline-title">
+                            <el-tag :type="getEventTagType(event.kind)" size="small">
+                              {{ event.kind === 'tactic' ? '战术' : '动作' }}
+                            </el-tag>
+                            <span>{{ event.label }}</span>
+                          </div>
+                          <div class="event-timeline-desc">{{ event.description }}</div>
+                        </div>
+                        <div class="event-timeline-meta">
+                          <div class="event-timeline-time">{{ event.time_label }}</div>
+                          <div class="event-timeline-seek">跳转回看</div>
+                        </div>
+                      </button>
+                    </div>
+                  </el-card>
+                </div>
               </div>
             </el-tab-pane>
             
@@ -458,6 +507,7 @@ export default {
       loading: false,
       resultsDialogVisible: false,
       currentAnalysis: null,
+      pendingSeekTime: null,
       activeTab: 'player_stats',
       playerStats: [],
       keyMetrics: [],
@@ -578,6 +628,7 @@ export default {
         const response = await getVideoAnalysisResults(row.id)
         // request拦截器已经处理了响应，直接使用response
         this.currentAnalysis = response
+        this.pendingSeekTime = null
         this.resultsDialogVisible = true
         
         // 解析球员统计数据
@@ -889,6 +940,69 @@ export default {
 
     getCurrentSampledFrameCount() {
       return this.getAnalysisAnalyzerMetadata(this.currentAnalysis).sampling?.sampled_frame_count || 0
+    },
+
+    getCurrentVideoUrl() {
+      const rawUrl = this.currentAnalysis?.cloud_storage_url || this.currentAnalysis?.video_file || ''
+      return this.normalizeMediaUrl(rawUrl)
+    },
+
+    normalizeMediaUrl(rawUrl) {
+      if (!rawUrl || typeof rawUrl !== 'string') return ''
+      if (/^https?:\/\//i.test(rawUrl)) return rawUrl
+
+      const baseUrl = (process.env.VUE_APP_API_BASE_URL || '').replace(/\/$/, '')
+      if (rawUrl.startsWith('/')) {
+        return baseUrl ? `${baseUrl}${rawUrl}` : rawUrl
+      }
+      return baseUrl ? `${baseUrl}/${rawUrl}` : rawUrl
+    },
+
+    getActionEvents() {
+      return this.currentAnalysis?.detection_results?.action_events || []
+    },
+
+    getTacticEvents() {
+      return this.currentAnalysis?.detection_results?.tactic_events || []
+    },
+
+    getEventTimeline() {
+      return this.currentAnalysis?.detection_results?.event_timeline || []
+    },
+
+    hasEventTimeline() {
+      return this.getEventTimeline().length > 0
+    },
+
+    getEventTagType(kind) {
+      return kind === 'tactic' ? 'warning' : 'success'
+    },
+
+    seekToEvent(event) {
+      this.seekToTime(event?.seek_time_seconds || 0)
+    },
+
+    seekToTime(seconds) {
+      const video = this.$refs.analysisVideo
+      const seekTime = Number(seconds || 0)
+      if (!video) return
+
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        video.currentTime = Math.max(0, Math.min(seekTime, video.duration))
+        video.play().catch(() => {})
+        return
+      }
+
+      this.pendingSeekTime = seekTime
+    },
+
+    handleVideoMetadataLoaded() {
+      if (this.pendingSeekTime === null) return
+      const video = this.$refs.analysisVideo
+      if (!video) return
+
+      video.currentTime = Math.max(0, Math.min(this.pendingSeekTime, video.duration || this.pendingSeekTime))
+      this.pendingSeekTime = null
     },
 
     getResultSourceLabel(source) {
@@ -1206,6 +1320,30 @@ export default {
   padding: 10px 0;
 }
 
+.analysis-video-section {
+  margin-bottom: 20px;
+}
+
+.video-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.video-section-hint {
+  font-size: 12px;
+  color: #909399;
+}
+
+.analysis-video-player {
+  width: 100%;
+  max-height: 420px;
+  border-radius: 10px;
+  background: #000;
+}
+
 .analysis-summary-section {
   margin-top: 20px;
 }
@@ -1260,6 +1398,70 @@ export default {
 
 .team-comparison-summary {
   margin-top: 10px;
+}
+
+.event-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.event-timeline-item {
+  width: 100%;
+  border: 1px solid #ebeef5;
+  border-radius: 10px;
+  background: #fff;
+  padding: 14px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.event-timeline-item:hover {
+  border-color: #409eff;
+  box-shadow: 0 4px 12px rgba(64, 158, 255, 0.12);
+}
+
+.event-timeline-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.event-timeline-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-weight: 600;
+  color: #303133;
+  flex-wrap: wrap;
+}
+
+.event-timeline-desc {
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.6;
+}
+
+.event-timeline-meta {
+  min-width: 110px;
+  text-align: right;
+}
+
+.event-timeline-time {
+  font-size: 13px;
+  font-weight: 600;
+  color: #409eff;
+  margin-bottom: 4px;
+}
+
+.event-timeline-seek {
+  font-size: 12px;
+  color: #909399;
 }
 
 .summary-item {
@@ -1365,6 +1567,17 @@ export default {
 .metric-desc {
   font-size: 12px;
   color: #909399;
+}
+
+@media (max-width: 768px) {
+  .event-timeline-item {
+    flex-direction: column;
+  }
+
+  .event-timeline-meta {
+    min-width: 0;
+    text-align: left;
+  }
 }
 
 .no-results {

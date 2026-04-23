@@ -27,6 +27,9 @@ def build_default_result() -> Dict[str, Any]:
         },
         "actions_recognized": {},
         "tactics_recognized": {},
+        "action_events": [],
+        "tactic_events": [],
+        "event_timeline": [],
         "analysis_summary": {
             "key_insights": [],
             "recommendations": [],
@@ -80,6 +83,8 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     tactics_recognized = format_tactic_summary(
         tactics or (statistics.get("tactic_stats") or {}).get("tactic_types") or {}
     )
+    action_events = format_action_events(actions, video_info)
+    tactic_events = format_tactic_events(tactics, video_info)
     analysis_summary = format_analysis_summary(
         player_stats=player_stats,
         team_stats=team_stats,
@@ -96,6 +101,9 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     result["team_stats"] = team_stats
     result["actions_recognized"] = actions_recognized
     result["tactics_recognized"] = tactics_recognized
+    result["action_events"] = action_events
+    result["tactic_events"] = tactic_events
+    result["event_timeline"] = build_event_timeline(action_events, tactic_events)
     result["analysis_summary"] = analysis_summary
     result["team_comparison"] = team_comparison
     result["player_highlights"] = player_highlights
@@ -309,6 +317,98 @@ def format_tactic_summary(tactics: Any) -> Dict[str, int]:
         tactic_type = tactic_aliases.get(str(tactic_type), str(tactic_type))
         summary[tactic_type] = summary.get(tactic_type, 0) + 1
     return summary
+
+
+def format_action_events(actions: Any, video_info: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """将动作结果转换为前端可直接消费的时间事件。"""
+    if not isinstance(actions, list):
+        return []
+
+    fps = _safe_float(video_info.get("fps")) or 0.0
+    events: List[Dict[str, Any]] = []
+    for index, action in enumerate(actions):
+        if not isinstance(action, dict):
+            continue
+
+        action_type = str(action.get("action_type") or action.get("type") or "unknown")
+        start_frame = _safe_int(action.get("start_frame"))
+        end_frame = _safe_int(action.get("end_frame") or start_frame)
+        start_seconds = _frame_to_seconds(start_frame, fps)
+        end_seconds = _frame_to_seconds(end_frame, fps)
+
+        events.append(
+            {
+                "id": f"action-{index + 1}",
+                "kind": "action",
+                "event_type": action_type,
+                "label": _get_action_event_label(action_type),
+                "description": _build_action_event_description(action),
+                "start_frame": start_frame,
+                "end_frame": end_frame,
+                "start_time_seconds": start_seconds,
+                "end_time_seconds": end_seconds,
+                "seek_time_seconds": start_seconds,
+                "time_label": _format_time_range_label(start_seconds, end_seconds),
+                "confidence": round(_safe_float(action.get("confidence")), 2),
+                "participants": action.get("participants") or [],
+            }
+        )
+
+    return events
+
+
+def format_tactic_events(tactics: Any, video_info: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """将战术结果转换为前端可直接消费的时间事件。"""
+    if not isinstance(tactics, list):
+        return []
+
+    fps = _safe_float(video_info.get("fps")) or 0.0
+    events: List[Dict[str, Any]] = []
+    for index, tactic in enumerate(tactics):
+        if not isinstance(tactic, dict):
+            continue
+
+        tactic_type = str(tactic.get("tactic_type") or tactic.get("type") or "unknown")
+        start_frame = _safe_int(tactic.get("start_frame"))
+        end_frame = _safe_int(tactic.get("end_frame") or start_frame)
+        start_seconds = _frame_to_seconds(start_frame, fps)
+        end_seconds = _frame_to_seconds(end_frame, fps)
+
+        events.append(
+            {
+                "id": f"tactic-{index + 1}",
+                "kind": "tactic",
+                "event_type": tactic_type,
+                "label": _get_tactic_event_label(tactic_type),
+                "description": tactic.get("description") or _get_tactic_event_label(tactic_type),
+                "start_frame": start_frame,
+                "end_frame": end_frame,
+                "start_time_seconds": start_seconds,
+                "end_time_seconds": end_seconds,
+                "seek_time_seconds": start_seconds,
+                "time_label": _format_time_range_label(start_seconds, end_seconds),
+                "confidence": round(_safe_float(tactic.get("confidence")), 2),
+                "participants": tactic.get("participants") or [],
+            }
+        )
+
+    return events
+
+
+def build_event_timeline(
+    action_events: List[Dict[str, Any]],
+    tactic_events: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """合并动作与战术事件，形成统一时间轴。"""
+    timeline = [*action_events, *tactic_events]
+    return sorted(
+        timeline,
+        key=lambda item: (
+            _safe_float(item.get("seek_time_seconds")),
+            0 if item.get("kind") == "action" else 1,
+            str(item.get("event_type") or ""),
+        ),
+    )
 
 
 def format_analysis_summary(
@@ -958,3 +1058,70 @@ def _build_highlight_entry_with_threshold(
         "metric": primary_metric,
         "value": value,
     }
+
+
+def _frame_to_seconds(frame_index: int, fps: float) -> float:
+    if frame_index < 0 or fps <= 0:
+        return 0.0
+    return round(frame_index / fps, 2)
+
+
+def _format_time_range_label(start_seconds: float, end_seconds: float) -> str:
+    start_label = _format_seconds_label(start_seconds)
+    end_label = _format_seconds_label(end_seconds)
+    if end_seconds <= start_seconds:
+        return start_label
+    return f"{start_label} - {end_label}"
+
+
+def _format_seconds_label(seconds: float) -> str:
+    total_seconds = max(0, int(seconds))
+    minutes, remain_seconds = divmod(total_seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours > 0:
+        return f"{hours:02d}:{minutes:02d}:{remain_seconds:02d}"
+    return f"{minutes:02d}:{remain_seconds:02d}"
+
+
+def _get_action_event_label(action_type: str) -> str:
+    return {
+        "pass": "传球事件",
+        "shoot": "出手事件",
+        "dribble": "持球推进",
+        "rebound": "篮板事件",
+        "steal": "抢断事件",
+        "block": "盖帽事件",
+    }.get(action_type, "动作事件")
+
+
+def _get_tactic_event_label(tactic_type: str) -> str:
+    return {
+        "fast_break": "快攻推进",
+        "pick_and_roll": "挡拆配合",
+        "zone_defense": "区域联防",
+        "man_to_man": "人盯人",
+        "isolation": "单打处理",
+    }.get(tactic_type, "战术事件")
+
+
+def _build_action_event_description(action: Dict[str, Any]) -> str:
+    action_type = str(action.get("action_type") or action.get("type") or "unknown")
+    if action_type == "pass":
+        passer_id = action.get("passer_id")
+        receiver_id = action.get("receiver_id")
+        if passer_id and receiver_id:
+            return f"球员{passer_id}发起传球，目标球员{receiver_id}"
+        if passer_id:
+            return f"球员{passer_id}发起传球"
+    if action_type == "shoot":
+        shooter_id = action.get("shooter_id")
+        if shooter_id:
+            return f"球员{shooter_id}完成一次出手尝试"
+    if action_type == "dribble":
+        participants = action.get("participants") or []
+        if participants:
+            return f"球员{participants[0]}承担持球推进"
+    participants = action.get("participants") or []
+    if participants:
+        return "相关球员：" + "、".join(f"球员{participant}" for participant in participants)
+    return _get_action_event_label(action_type)
