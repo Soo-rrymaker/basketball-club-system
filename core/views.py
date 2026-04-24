@@ -616,10 +616,25 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
             
             if video_analysis.status != 'completed':
                 return error_response('视频分析尚未完成', 400)
+
+            local_video_url = ''
+            if video_analysis.video_file:
+                try:
+                    local_video_url = video_analysis.video_file.url
+                except ValueError:
+                    local_video_url = ''
+
+            cloud_video_url = video_analysis.cloud_storage_url or ''
+            video_url = local_video_url or cloud_video_url
+            video_source = 'local' if local_video_url else ('cloud' if cloud_video_url else '')
             
             return success_response({
                 'id': video_analysis.id,
                 'detection_results': video_analysis.detection_results,
+                'video_url': video_url,
+                'video_source': video_source,
+                'video_file': local_video_url,
+                'cloud_storage_url': cloud_video_url,
                 'match_info': {
                     'event_name': video_analysis.match.event.name,
                     'team_a': video_analysis.match.team_a,
