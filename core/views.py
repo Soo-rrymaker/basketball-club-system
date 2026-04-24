@@ -3,6 +3,7 @@ from django.conf import settings
 
 # Create your views here.
 import os
+from pathlib import Path
 
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -492,6 +493,48 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
     queryset = VideoAnalysis.objects.all()
     serializer_class = VideoAnalysisSerializer
     permission_classes = [IsAuthenticated]
+
+    def _build_media_url_from_path(self, file_path):
+        """将 MEDIA_ROOT 下的本地文件路径转换成可访问的 media URL。"""
+        if not file_path:
+            return ''
+
+        try:
+            relative_path = Path(file_path).resolve().relative_to(Path(settings.MEDIA_ROOT).resolve())
+        except Exception:
+            return ''
+
+        return f"{settings.MEDIA_URL.rstrip('/')}/{str(relative_path).replace(os.sep, '/')}"
+
+    def _resolve_playback_video(self, video_analysis, local_video_url):
+        """优先查找浏览器可播放的本地回看版本。"""
+        if not video_analysis.video_file:
+            return '', ''
+
+        try:
+            original_path = Path(video_analysis.video_file.path)
+        except Exception:
+            return '', ''
+
+        stem = original_path.stem
+        candidate_paths = [
+            original_path.parent / 'converted' / f'{stem}.mp4',
+            original_path.parent / 'web_optimized' / f'{stem}_web.mp4',
+            original_path.parent / 'compressed' / f'{stem}_web.mp4',
+            original_path.parent / 'compressed' / f'{stem}_medium.mp4',
+            original_path.parent / 'compressed' / f'{stem}_high.mp4',
+            original_path.parent / 'compressed' / f'{stem}_low.mp4',
+        ]
+
+        for candidate in candidate_paths:
+            if candidate.exists():
+                return self._build_media_url_from_path(candidate), 'local_playback'
+
+        original_ext = original_path.suffix.lstrip('.').lower()
+        if original_ext in {'mp4', 'webm', 'ogg'} and local_video_url:
+            return local_video_url, 'local'
+
+        return '', ''
     
     def get_queryset(self):
         """根据用户角色过滤数据"""
@@ -627,15 +670,21 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
                     local_video_url = ''
 
             cloud_video_url = video_analysis.cloud_storage_url or ''
-            video_url = local_video_url or cloud_video_url
-            video_source = 'local' if local_video_url else ('cloud' if cloud_video_url else '')
-            original_video_url = video_url
+            playback_video_url, playback_video_source = self._resolve_playback_video(
+                video_analysis,
+                local_video_url,
+            )
+            original_video_url = local_video_url or cloud_video_url
+            video_url = playback_video_url or original_video_url
+            video_source = playback_video_source or ('local' if local_video_url else ('cloud' if cloud_video_url else ''))
             video_format = os.path.splitext(video_url)[1].lstrip('.').lower() if video_url else ''
             browser_playable_formats = {'mp4', 'webm', 'ogg'}
             is_browser_playable = video_format in browser_playable_formats
 
             if not video_url:
                 playback_message = '当前分析记录没有可用的视频地址，暂时无法进行浏览器回看。'
+            elif playback_video_url and playback_video_url != original_video_url:
+                playback_message = '当前结果已优先使用浏览器兼容的回看版本，可直接在结果页播放。'
             elif is_browser_playable:
                 playback_message = '当前视频格式支持浏览器在线播放，可直接在结果页回看。'
             else:
@@ -649,6 +698,8 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
                 'detection_results': video_analysis.detection_results,
                 'video_url': video_url,
                 'video_source': video_source,
+                'playback_video_url': playback_video_url,
+                'playback_video_source': playback_video_source,
                 'original_video_url': original_video_url,
                 'video_format': video_format,
                 'is_browser_playable': is_browser_playable,

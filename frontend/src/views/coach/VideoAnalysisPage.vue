@@ -1037,12 +1037,12 @@ export default {
     },
 
     getCurrentVideoUrl() {
-      const rawUrl = this.currentAnalysis?.video_url || this.currentAnalysis?.cloud_storage_url || this.currentAnalysis?.video_file || ''
+      const rawUrl = this.currentAnalysis?.playback_video_url || this.currentAnalysis?.video_url || this.currentAnalysis?.cloud_storage_url || this.currentAnalysis?.video_file || ''
       return this.normalizeMediaUrl(rawUrl)
     },
 
     getCurrentPlaybackUrl() {
-      return this.normalizeMediaUrl(this.currentAnalysis?.video_url || '')
+      return this.normalizeMediaUrl(this.currentAnalysis?.playback_video_url || this.currentAnalysis?.video_url || '')
     },
 
     getOriginalVideoUrl() {
