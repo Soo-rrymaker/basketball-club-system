@@ -218,20 +218,33 @@
               <template #header>
                 <div class="video-section-header">
                   <span>比赛录像回看</span>
-                  <span class="video-section-hint">{{ getVideoSectionHint() }}</span>
+                  <div class="video-section-actions">
+                    <span class="video-section-hint">{{ getVideoSectionHint() }}</span>
+                    <el-button
+                      v-if="getOriginalVideoUrl()"
+                      type="primary"
+                      link
+                      @click="openOriginalVideo()">
+                      下载原视频
+                    </el-button>
+                  </div>
                 </div>
               </template>
               <video
-                v-if="hasCurrentVideoUrl()"
+                v-if="canRenderBrowserVideo()"
                 ref="analysisVideo"
                 class="analysis-video-player"
                 controls
                 preload="metadata"
-                :src="getCurrentVideoUrl()"
+                :src="getCurrentPlaybackUrl()"
                 @loadedmetadata="handleVideoMetadataLoaded">
               </video>
               <div v-else class="video-empty-state">
-                当前分析结果没有可用的视频播放地址，暂时无法进行录像回看。请先检查后端 results 接口是否返回了 `video_url`，或确认该分析记录是否保存了本地视频文件/云存储地址。
+                <div class="video-empty-title">当前视频暂不可在线播放</div>
+                <div>{{ getCurrentPlaybackMessage() }}</div>
+                <div v-if="getCurrentVideoFormat()" class="video-empty-meta">
+                  当前文件格式：{{ getCurrentVideoFormat().toUpperCase() }}
+                </div>
               </div>
             </el-card>
           </div>
@@ -1028,8 +1041,40 @@ export default {
       return this.normalizeMediaUrl(rawUrl)
     },
 
+    getCurrentPlaybackUrl() {
+      return this.normalizeMediaUrl(this.currentAnalysis?.video_url || '')
+    },
+
+    getOriginalVideoUrl() {
+      const rawUrl = this.currentAnalysis?.original_video_url || this.currentAnalysis?.video_file || this.currentAnalysis?.cloud_storage_url || ''
+      return this.normalizeMediaUrl(rawUrl)
+    },
+
     hasCurrentVideoUrl() {
       return Boolean(this.getCurrentVideoUrl())
+    },
+
+    getCurrentVideoFormat() {
+      const format = (this.currentAnalysis?.video_format || '').toLowerCase()
+      if (format) return format
+
+      const rawUrl = this.getCurrentVideoUrl()
+      const cleanUrl = rawUrl.split('?')[0]
+      const segments = cleanUrl.split('.')
+      return segments.length > 1 ? segments.pop().toLowerCase() : ''
+    },
+
+    isCurrentVideoBrowserPlayable() {
+      const explicitFlag = this.currentAnalysis?.is_browser_playable
+      if (typeof explicitFlag === 'boolean') {
+        return explicitFlag
+      }
+
+      return ['mp4', 'webm', 'ogg'].includes(this.getCurrentVideoFormat())
+    },
+
+    canRenderBrowserVideo() {
+      return this.hasCurrentVideoUrl() && this.isCurrentVideoBrowserPlayable()
     },
 
     normalizeMediaUrl(rawUrl) {
@@ -1044,10 +1089,29 @@ export default {
     },
 
     getVideoSectionHint() {
-      if (this.hasCurrentVideoUrl()) {
+      if (this.canRenderBrowserVideo()) {
         return '点击下方事件可直接跳转到对应时间点'
       }
+      if (this.hasCurrentVideoUrl()) {
+        return '当前视频格式可能不支持浏览器在线播放'
+      }
       return '当前未拿到可播放视频地址，播放器将显示为提示信息'
+    },
+
+    getCurrentPlaybackMessage() {
+      if (this.currentAnalysis?.playback_message) {
+        return this.currentAnalysis.playback_message
+      }
+      if (!this.hasCurrentVideoUrl()) {
+        return '当前分析记录没有可用的视频地址，暂时无法进行录像回看。'
+      }
+      return '当前视频格式可能不支持浏览器在线播放，建议上传 MP4（H.264）格式视频，或等待系统转码后播放。'
+    },
+
+    openOriginalVideo() {
+      const originalUrl = this.getOriginalVideoUrl()
+      if (!originalUrl) return
+      window.open(originalUrl, '_blank')
     },
 
     getActionEvents() {
@@ -1111,12 +1175,15 @@ export default {
 
     canSeekToEvent(event) {
       const seekSeconds = this.getEventSeekSeconds(event)
-      return this.hasCurrentVideoUrl() && Number.isFinite(seekSeconds) && seekSeconds >= 0
+      return this.canRenderBrowserVideo() && Number.isFinite(seekSeconds) && seekSeconds >= 0
     },
 
     getEventSeekHint(event) {
       if (!this.hasCurrentVideoUrl()) {
         return '当前没有可播放视频地址，无法跳转回看'
+      }
+      if (!this.isCurrentVideoBrowserPlayable()) {
+        return '当前视频格式不支持浏览器在线播放，无法在页面内跳转回看'
       }
 
       const seekSeconds = this.getEventSeekSeconds(event)
@@ -1129,6 +1196,7 @@ export default {
 
     getEventSeekActionText(event) {
       if (!this.hasCurrentVideoUrl()) return '无法回看'
+      if (!this.isCurrentVideoBrowserPlayable()) return '格式不支持'
       const seekSeconds = this.getEventSeekSeconds(event)
       if (!Number.isFinite(seekSeconds) || seekSeconds < 0) return '时间缺失'
       return '跳转回看'
@@ -1672,6 +1740,13 @@ export default {
   flex-wrap: wrap;
 }
 
+.video-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .video-section-hint {
   font-size: 12px;
   color: #909399;
@@ -1692,6 +1767,19 @@ export default {
   color: #606266;
   line-height: 1.7;
   font-size: 13px;
+}
+
+.video-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 6px;
+}
+
+.video-empty-meta {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #909399;
 }
 
 .player-stats-hint {

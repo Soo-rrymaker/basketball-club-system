@@ -2,6 +2,8 @@ from django.shortcuts import render
 from django.conf import settings
 
 # Create your views here.
+import os
+
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -627,12 +629,30 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
             cloud_video_url = video_analysis.cloud_storage_url or ''
             video_url = local_video_url or cloud_video_url
             video_source = 'local' if local_video_url else ('cloud' if cloud_video_url else '')
+            original_video_url = video_url
+            video_format = os.path.splitext(video_url)[1].lstrip('.').lower() if video_url else ''
+            browser_playable_formats = {'mp4', 'webm', 'ogg'}
+            is_browser_playable = video_format in browser_playable_formats
+
+            if not video_url:
+                playback_message = '当前分析记录没有可用的视频地址，暂时无法进行浏览器回看。'
+            elif is_browser_playable:
+                playback_message = '当前视频格式支持浏览器在线播放，可直接在结果页回看。'
+            else:
+                playback_message = (
+                    '当前视频格式可能不支持浏览器在线播放，建议上传 MP4（H.264）格式视频，'
+                    '或等待系统转码后播放。'
+                )
             
             return success_response({
                 'id': video_analysis.id,
                 'detection_results': video_analysis.detection_results,
                 'video_url': video_url,
                 'video_source': video_source,
+                'original_video_url': original_video_url,
+                'video_format': video_format,
+                'is_browser_playable': is_browser_playable,
+                'playback_message': playback_message,
                 'video_file': local_video_url,
                 'cloud_storage_url': cloud_video_url,
                 'match_info': {
