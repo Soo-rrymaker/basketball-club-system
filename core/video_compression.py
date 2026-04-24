@@ -5,6 +5,7 @@
 import os
 import logging
 import subprocess
+import shutil
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
@@ -16,6 +17,26 @@ class VideoCompressionService:
         """初始化视频压缩服务"""
         self.supported_formats = ['mp4', 'avi', 'mov', 'mkv', 'flv', 'wmv']
         self.default_quality = 'medium'
+        self.ffmpeg_binary = getattr(settings, 'FFMPEG_BINARY', 'ffmpeg')
+        self.ffprobe_binary = getattr(settings, 'FFPROBE_BINARY', 'ffprobe')
+
+    def _resolve_binary(self, binary_name):
+        if not binary_name:
+            return None
+        if os.path.isabs(binary_name) and os.path.exists(binary_name):
+            return binary_name
+        resolved = shutil.which(binary_name)
+        if resolved:
+            return resolved
+        if os.path.exists(binary_name):
+            return binary_name
+        return None
+
+    def _get_ffmpeg_binary(self):
+        return self._resolve_binary(self.ffmpeg_binary)
+
+    def _get_ffprobe_binary(self):
+        return self._resolve_binary(self.ffprobe_binary)
         
     def compress_video(self, input_path, output_path=None, quality='medium', target_size_mb=None):
         """
@@ -132,7 +153,12 @@ class VideoCompressionService:
             os.makedirs(os.path.dirname(output_path), exist_ok=True)
             
             # 构建FFmpeg命令
-            cmd = ['ffmpeg', '-i', input_path]
+            ffmpeg_binary = self._get_ffmpeg_binary()
+            if not ffmpeg_binary:
+                logger.error("FFmpeg 不可用，请检查 FFMPEG_BINARY 或系统 PATH 配置")
+                return False
+
+            cmd = [ffmpeg_binary, '-i', input_path]
             
             # 添加视频编码参数
             if params['video_bitrate']:
@@ -232,15 +258,22 @@ class VideoCompressionService:
             # 生成输出路径
             dir_name = os.path.dirname(input_path)
             file_name = os.path.basename(input_path)
-            name, ext = os.path.splitext(file_name)
-            output_path = os.path.join(dir_name, 'web_optimized', f"{name}_web{ext}")
+            ffmpeg_binary = self._get_ffmpeg_binary()
+            if not ffmpeg_binary:
+                return {
+                    'success': False,
+                    'error': 'ffmpeg_not_found',
+                    'message': 'FFmpeg 不可用，无法生成浏览器兼容的回看视频'
+                }
+            name, _ = os.path.splitext(file_name)
+            output_path = os.path.join(dir_name, 'web_optimized', f"{name}_web.mp4")
             
             # 确保输出目录存在
             os.makedirs(os.path.dirname(output_path), exist_ok=True)
             
             # 构建FFmpeg命令
             cmd = [
-                'ffmpeg', '-i', input_path,
+                ffmpeg_binary, '-i', input_path,
                 '-vf', f'scale=w={max_width}:h={max_height}:force_original_aspect_ratio=decrease',
                 '-c:v', 'libx264',
                 '-crf', '23',
@@ -367,12 +400,19 @@ class VideoCompressionService:
             dict: 视频信息
         """
         try:
+            ffprobe_binary = self._get_ffprobe_binary()
+            if not ffprobe_binary:
+                return {
+                    'success': False,
+                    'error': 'ffprobe_not_found',
+                    'message': 'FFprobe 不可用，无法获取视频信息'
+                }
             if not os.path.exists(input_path):
                 raise FileNotFoundError(f"文件不存在: {input_path}")
             
             # 构建FFprobe命令
             cmd = [
-                'ffprobe',
+                ffprobe_binary,
                 '-v', 'error',
                 '-select_streams', 'v:0',
                 '-show_entries', 'stream=codec_name,width,height,duration,bit_rate',

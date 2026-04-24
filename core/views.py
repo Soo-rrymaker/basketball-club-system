@@ -539,40 +539,38 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
     def _generate_playback_video(self, video_analysis):
         """按需生成浏览器兼容的 MP4 回看版本。"""
         if not video_analysis.video_file:
-            return '', ''
+            return '', '', ''
 
         try:
             original_path = Path(video_analysis.video_file.path)
         except Exception:
-            return '', ''
+            return '', '', ''
 
         original_ext = original_path.suffix.lstrip('.').lower()
         if original_ext in {'mp4', 'webm', 'ogg'}:
-            return '', ''
+            return '', '', ''
 
         try:
             from .video_compression import video_compression_service
 
-            conversion_result = video_compression_service.convert_format(
+            conversion_result = video_compression_service.optimize_for_web(
                 str(original_path),
-                output_format='mp4',
-                quality='medium',
             )
-        except Exception:
-            return '', ''
+        except Exception as e:
+            return '', '', str(e)
 
         if not conversion_result.get('success'):
-            return '', ''
+            return '', '', conversion_result.get('message') or conversion_result.get('error') or 'playback_generation_failed'
 
         output_path = conversion_result.get('output_path') or ''
         if not output_path:
-            return '', ''
+            return '', '', 'playback_output_missing'
 
         playback_url = self._build_media_url_from_path(output_path)
         if not playback_url:
-            return '', ''
+            return '', '', 'playback_output_not_in_media_root'
 
-        return playback_url, 'generated_playback'
+        return playback_url, 'generated_playback', ''
     
     def get_queryset(self):
         """根据用户角色过滤数据"""
@@ -712,8 +710,9 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
                 video_analysis,
                 local_video_url,
             )
+            playback_generation_error = ''
             if not playback_video_url:
-                playback_video_url, playback_video_source = self._generate_playback_video(video_analysis)
+                playback_video_url, playback_video_source, playback_generation_error = self._generate_playback_video(video_analysis)
             original_video_url = local_video_url or cloud_video_url
             video_url = playback_video_url or original_video_url
             video_source = playback_video_source or ('local' if local_video_url else ('cloud' if cloud_video_url else ''))
@@ -731,10 +730,9 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
             elif is_browser_playable:
                 playback_message = '当前视频格式支持浏览器在线播放，可直接在结果页回看。'
             else:
-                playback_message = (
-                    '当前视频格式可能不支持浏览器在线播放，建议上传 MP4（H.264）格式视频，'
-                    '或等待系统转码后播放。'
-                )
+                playback_message = '当前视频格式可能不支持浏览器在线播放，建议上传 MP4（H.264）格式视频，或等待系统转码后播放。'
+                if playback_generation_error:
+                    playback_message = f"{playback_message} 当前自动转码失败：{playback_generation_error}"
             
             return success_response({
                 'id': video_analysis.id,
@@ -747,6 +745,7 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
                 'video_format': video_format,
                 'is_browser_playable': is_browser_playable,
                 'playback_message': playback_message,
+                'playback_generation_error': playback_generation_error,
                 'video_file': local_video_url,
                 'cloud_storage_url': cloud_video_url,
                 'match_info': {

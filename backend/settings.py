@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 from pathlib import Path
+import os
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -174,3 +175,10 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 # 视频文件存储路径
 VIDEO_UPLOAD_PATH = 'videos/'
+
+# FFmpeg / FFprobe 配置
+# 可通过环境变量覆盖，例如：
+#   FFMPEG_BINARY=C:\ffmpeg\bin\ffmpeg.exe
+#   FFPROBE_BINARY=C:\ffmpeg\bin\ffprobe.exe
+FFMPEG_BINARY = os.environ.get('FFMPEG_BINARY', 'ffmpeg')
+FFPROBE_BINARY = os.environ.get('FFPROBE_BINARY', 'ffprobe')
