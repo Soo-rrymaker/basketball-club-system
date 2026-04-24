@@ -435,6 +435,8 @@
                         :key="event.id"
                         type="button"
                         class="event-timeline-item"
+                        :disabled="!canSeekToEvent(event)"
+                        :title="getEventSeekHint(event)"
                         @click="seekToEvent(event)">
                         <div class="event-timeline-main">
                           <div class="event-timeline-title">
@@ -454,7 +456,9 @@
                             class="event-timeline-reliability">
                             可靠性{{ event.reliability_label || '低' }}
                           </el-tag>
-                          <div class="event-timeline-seek">跳转回看</div>
+                          <div class="event-timeline-seek">
+                            {{ canSeekToEvent(event) ? '跳转回看' : getEventSeekActionText(event) }}
+                          </div>
                         </div>
                       </button>
                     </div>
@@ -1073,12 +1077,67 @@ export default {
     },
 
     seekToEvent(event) {
-      this.seekToTime(event?.seek_time_seconds || 0)
+      if (!this.canSeekToEvent(event)) return
+      this.seekToTime(this.getEventSeekSeconds(event))
+    },
+
+    getEventSeekSeconds(event) {
+      const directSeek = Number(event?.seek_seconds)
+      if (Number.isFinite(directSeek) && directSeek >= 0) return directSeek
+
+      const legacySeek = Number(event?.seek_time_seconds)
+      if (Number.isFinite(legacySeek) && legacySeek >= 0) return legacySeek
+
+      const startSeconds = Number(event?.start_time_seconds)
+      if (Number.isFinite(startSeconds) && startSeconds >= 0) return startSeconds
+
+      const timeLabel = typeof event?.time_label === 'string' ? event.time_label.split(' - ')[0] : ''
+      return this.parseClockLabelToSeconds(timeLabel)
+    },
+
+    parseClockLabelToSeconds(label) {
+      if (!label || typeof label !== 'string') return NaN
+      const parts = label.split(':').map(item => Number(item))
+      if (parts.some(item => !Number.isFinite(item))) return NaN
+
+      if (parts.length === 2) {
+        return parts[0] * 60 + parts[1]
+      }
+      if (parts.length === 3) {
+        return parts[0] * 3600 + parts[1] * 60 + parts[2]
+      }
+      return NaN
+    },
+
+    canSeekToEvent(event) {
+      const seekSeconds = this.getEventSeekSeconds(event)
+      return this.hasCurrentVideoUrl() && Number.isFinite(seekSeconds) && seekSeconds >= 0
+    },
+
+    getEventSeekHint(event) {
+      if (!this.hasCurrentVideoUrl()) {
+        return '当前没有可播放视频地址，无法跳转回看'
+      }
+
+      const seekSeconds = this.getEventSeekSeconds(event)
+      if (!Number.isFinite(seekSeconds) || seekSeconds < 0) {
+        return '当前事件缺少合法的跳转时间'
+      }
+
+      return '跳转到该事件对应时间点播放'
+    },
+
+    getEventSeekActionText(event) {
+      if (!this.hasCurrentVideoUrl()) return '无法回看'
+      const seekSeconds = this.getEventSeekSeconds(event)
+      if (!Number.isFinite(seekSeconds) || seekSeconds < 0) return '时间缺失'
+      return '跳转回看'
     },
 
     seekToTime(seconds) {
       const video = this.$refs.analysisVideo
       const seekTime = Number(seconds || 0)
+      if (!Number.isFinite(seekTime) || seekTime < 0) return
       if (!video) return
 
       if (Number.isFinite(video.duration) && video.duration > 0) {
@@ -1764,6 +1823,17 @@ export default {
 .event-timeline-item:hover {
   border-color: #409eff;
   box-shadow: 0 4px 12px rgba(64, 158, 255, 0.12);
+}
+
+.event-timeline-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+  box-shadow: none;
+}
+
+.event-timeline-item:disabled:hover {
+  border-color: #ebeef5;
+  box-shadow: none;
 }
 
 .event-timeline-main {

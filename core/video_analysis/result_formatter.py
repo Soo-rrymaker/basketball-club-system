@@ -439,6 +439,7 @@ def format_action_events(actions: Any, video_info: Dict[str, Any]) -> List[Dict[
                 "end_frame": end_frame,
                 "start_time_seconds": start_seconds,
                 "end_time_seconds": end_seconds,
+                "seek_seconds": start_seconds,
                 "seek_time_seconds": start_seconds,
                 "time_label": _format_time_range_label(start_seconds, end_seconds),
                 "confidence": round(_safe_float(action.get("confidence")), 2),
@@ -479,6 +480,7 @@ def format_tactic_events(tactics: Any, video_info: Dict[str, Any]) -> List[Dict[
                 "end_frame": end_frame,
                 "start_time_seconds": start_seconds,
                 "end_time_seconds": end_seconds,
+                "seek_seconds": start_seconds,
                 "seek_time_seconds": start_seconds,
                 "time_label": _format_time_range_label(start_seconds, end_seconds),
                 "confidence": round(_safe_float(tactic.get("confidence")), 2),
@@ -500,7 +502,7 @@ def build_event_timeline(
     return sorted(
         timeline,
         key=lambda item: (
-            _safe_float(item.get("seek_time_seconds")),
+            _safe_float(item.get("seek_seconds") or item.get("seek_time_seconds")),
             0 if item.get("kind") == "action" else 1,
             str(item.get("event_type") or ""),
         ),
