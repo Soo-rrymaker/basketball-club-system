@@ -535,6 +535,44 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
             return local_video_url, 'local'
 
         return '', ''
+
+    def _generate_playback_video(self, video_analysis):
+        """按需生成浏览器兼容的 MP4 回看版本。"""
+        if not video_analysis.video_file:
+            return '', ''
+
+        try:
+            original_path = Path(video_analysis.video_file.path)
+        except Exception:
+            return '', ''
+
+        original_ext = original_path.suffix.lstrip('.').lower()
+        if original_ext in {'mp4', 'webm', 'ogg'}:
+            return '', ''
+
+        try:
+            from .video_compression import video_compression_service
+
+            conversion_result = video_compression_service.convert_format(
+                str(original_path),
+                output_format='mp4',
+                quality='medium',
+            )
+        except Exception:
+            return '', ''
+
+        if not conversion_result.get('success'):
+            return '', ''
+
+        output_path = conversion_result.get('output_path') or ''
+        if not output_path:
+            return '', ''
+
+        playback_url = self._build_media_url_from_path(output_path)
+        if not playback_url:
+            return '', ''
+
+        return playback_url, 'generated_playback'
     
     def get_queryset(self):
         """根据用户角色过滤数据"""
@@ -674,6 +712,8 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
                 video_analysis,
                 local_video_url,
             )
+            if not playback_video_url:
+                playback_video_url, playback_video_source = self._generate_playback_video(video_analysis)
             original_video_url = local_video_url or cloud_video_url
             video_url = playback_video_url or original_video_url
             video_source = playback_video_source or ('local' if local_video_url else ('cloud' if cloud_video_url else ''))
@@ -684,7 +724,10 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
             if not video_url:
                 playback_message = '当前分析记录没有可用的视频地址，暂时无法进行浏览器回看。'
             elif playback_video_url and playback_video_url != original_video_url:
-                playback_message = '当前结果已优先使用浏览器兼容的回看版本，可直接在结果页播放。'
+                if playback_video_source == 'generated_playback':
+                    playback_message = '系统已为当前结果生成浏览器兼容的 MP4 回看版本，可直接在结果页播放。'
+                else:
+                    playback_message = '当前结果已优先使用浏览器兼容的回看版本，可直接在结果页播放。'
             elif is_browser_playable:
                 playback_message = '当前视频格式支持浏览器在线播放，可直接在结果页回看。'
             else:
