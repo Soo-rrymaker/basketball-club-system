@@ -213,15 +213,16 @@
         </div>
         
         <div class="results-content" v-if="currentAnalysis.detection_results">
-          <div class="analysis-video-section" v-if="getCurrentVideoUrl()">
+          <div class="analysis-video-section">
             <el-card>
               <template #header>
                 <div class="video-section-header">
                   <span>比赛录像回看</span>
-                  <span class="video-section-hint">点击下方事件可直接跳转到对应时间点</span>
+                  <span class="video-section-hint">{{ getVideoSectionHint() }}</span>
                 </div>
               </template>
               <video
+                v-if="hasCurrentVideoUrl()"
                 ref="analysisVideo"
                 class="analysis-video-player"
                 controls
@@ -229,6 +230,9 @@
                 :src="getCurrentVideoUrl()"
                 @loadedmetadata="handleVideoMetadataLoaded">
               </video>
+              <div v-else class="video-empty-state">
+                当前分析结果没有可用的视频播放地址，暂时无法进行录像回看。请先检查后端 results 接口是否返回了 `video_url`，或确认该分析记录是否保存了本地视频文件/云存储地址。
+              </div>
             </el-card>
           </div>
 
@@ -1016,8 +1020,12 @@ export default {
     },
 
     getCurrentVideoUrl() {
-      const rawUrl = this.currentAnalysis?.cloud_storage_url || this.currentAnalysis?.video_file || ''
+      const rawUrl = this.currentAnalysis?.video_url || this.currentAnalysis?.cloud_storage_url || this.currentAnalysis?.video_file || ''
       return this.normalizeMediaUrl(rawUrl)
+    },
+
+    hasCurrentVideoUrl() {
+      return Boolean(this.getCurrentVideoUrl())
     },
 
     normalizeMediaUrl(rawUrl) {
@@ -1029,6 +1037,13 @@ export default {
         return baseUrl ? `${baseUrl}${rawUrl}` : rawUrl
       }
       return baseUrl ? `${baseUrl}/${rawUrl}` : rawUrl
+    },
+
+    getVideoSectionHint() {
+      if (this.hasCurrentVideoUrl()) {
+        return '点击下方事件可直接跳转到对应时间点'
+      }
+      return '当前未拿到可播放视频地址，播放器将显示为提示信息'
     },
 
     getActionEvents() {
@@ -1608,6 +1623,16 @@ export default {
   max-height: 420px;
   border-radius: 10px;
   background: #000;
+}
+
+.video-empty-state {
+  padding: 16px 18px;
+  border-radius: 10px;
+  background: #fafafa;
+  border: 1px dashed #dcdfe6;
+  color: #606266;
+  line-height: 1.7;
+  font-size: 13px;
 }
 
 .player-stats-hint {
