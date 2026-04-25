@@ -1189,31 +1189,8 @@ export default {
       return this.currentAnalysis?.detection_results?.action_events || []
     },
 
-    getTacticEvents() {
-      return this.currentAnalysis?.detection_results?.tactic_events || []
-    },
-
-    getEventTimeline() {
-      return this.currentAnalysis?.detection_results?.event_timeline || []
-    },
-
-    hasEventTimeline() {
-      return this.getEventTimeline().length > 0
-    },
-
     getEventTagType(kind) {
       return kind === 'tactic' ? 'warning' : 'success'
-    },
-
-    getReliabilityTagType(level) {
-      if (level === 'high') return 'success'
-      if (level === 'medium') return 'warning'
-      return 'info'
-    },
-
-    seekToEvent(event) {
-      if (!this.canSeekToEvent(event)) return
-      this.seekToTime(this.getEventSeekSeconds(event))
     },
 
     getEventSeekSeconds(event) {
