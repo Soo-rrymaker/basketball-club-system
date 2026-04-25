@@ -915,7 +915,7 @@ export default {
       this.clipPollingTimer = setInterval(async () => {
         try {
           const response = await getVideoClipAnalysisDetail(this.currentAnalysis.id, clipId)
-          this.selectedClipAnalysis = response
+          this.applyClipAnalysisDetail(response)
           await this.loadClipAnalysisList()
 
           if (response.status === 'completed' || response.status === 'failed') {
@@ -933,6 +933,20 @@ export default {
         clearInterval(this.clipPollingTimer)
         this.clipPollingTimer = null
       }
+    },
+
+    applyClipAnalysisDetail(detail) {
+      if (!detail) return
+
+      if (
+        this.selectedClipAnalysis &&
+        this.selectedClipAnalysis.id === detail.id
+      ) {
+        Object.assign(this.selectedClipAnalysis, detail)
+        return
+      }
+
+      this.selectedClipAnalysis = detail
     },
 
     async analyzeCurrentClip() {
@@ -961,7 +975,7 @@ export default {
       if (!this.currentAnalysis?.id || !clipId) return
       try {
         const response = await getVideoClipAnalysisDetail(this.currentAnalysis.id, clipId)
-        this.selectedClipAnalysis = response
+        this.applyClipAnalysisDetail(response)
         this.pendingClipSeekTime = null
         if (response.status === 'processing' || response.status === 'pending') {
           this.startClipPolling(clipId)
