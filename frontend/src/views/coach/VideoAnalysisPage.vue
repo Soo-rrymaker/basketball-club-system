@@ -1,8 +1,8 @@
-<template>
+﻿<template>
   <div class="video-analysis-page">
     <div class="page-header">
       <h2>视频分析</h2>
-      <p class="subtitle">上传比赛视频，获取球员表现分析报告</p>
+      <p class="subtitle">上传比赛视频，查看素材并发起片段分析。</p>
     </div>
 
     <div class="content-container">
@@ -39,7 +39,7 @@
                 :show-file-list="false"
                 accept="video/*">
                 <i class="el-icon-upload"></i>
-                <div class="el-upload__text">将视频文件拖到此处，或<em>点击上传</em></div>
+                <div class="el-upload__text">将视频文件拖到此处，或 <em>点击上传</em></div>
                 <template #tip>
                   <div class="el-upload__tip">支持 MP4、AVI、MOV 等格式，最大 500MB</div>
                 </template>
@@ -48,7 +48,7 @@
               <!-- 分片上传进度显示 -->
               <div v-if="chunkedUpload.isUploading" class="chunked-upload-progress">
                 <div class="progress-header">
-                  <span>正在上传大文件: {{ chunkedUpload.fileName }}</span>
+                  <span>正在上传大文件：{{ chunkedUpload.fileName }}</span>
                   <el-button type="text" @click="cancelUpload" size="small">取消</el-button>
                 </div>
                 <el-progress 
@@ -58,8 +58,8 @@
                   status="success"
                   class="upload-progress-bar" />
                 <div class="progress-details">
-                  <span>进度: {{ chunkedUpload.uploadedChunks }}/{{ chunkedUpload.totalChunks }} 分片</span>
-                  <span v-if="chunkedUpload.uploadSpeed > 0">速度: {{ chunkedUpload.uploadSpeed }} KB/s</span>
+                  <span>进度：{{ chunkedUpload.uploadedChunks }}/{{ chunkedUpload.totalChunks }} 分片</span>
+                  <span v-if="chunkedUpload.uploadSpeed > 0">速度：{{ chunkedUpload.uploadSpeed }} KB/s</span>
                   <span v-if="chunkedUpload.estimatedTime > 0">预计剩余时间: {{ chunkedUpload.estimatedTime }} 秒</span>
                 </div>
               </div>
@@ -153,7 +153,7 @@
                   type="primary"
                   size="small"
                   @click="viewResults(row)">
-                  查看结果
+                  查看素材
                 </el-button>
                 <el-button
                   v-if="row.status === 'failed'"
@@ -176,7 +176,7 @@
       </div>
     </div>
 
-    <!-- 结果查看对话框 -->
+    <!-- 素材查看对话框 -->
     <el-dialog
       title="比赛视频素材"
       v-model="resultsDialogVisible"
@@ -241,7 +241,7 @@
                 @loadedmetadata="handleVideoMetadataLoaded">
               </video>
               <div v-else class="video-empty-state">
-                <div class="video-empty-title">当前视频暂不可在线播放</div>
+                  <div class="video-empty-title">当前视频暂不可在线播放</div>
                 <div>{{ getCurrentPlaybackMessage() }}</div>
                 <div v-if="getCurrentVideoFormat()" class="video-empty-meta">
                   当前文件格式：{{ getCurrentVideoFormat().toUpperCase() }}
@@ -302,7 +302,7 @@
                 <div class="clip-analysis-header">
                   <span>片段分析</span>
                   <span class="clip-analysis-hint">
-                    整场视频更适合作为素材使用，建议选择 15–60 秒关键片段进行 AI 辅助复盘。
+                    整场视频更适合作为素材使用，建议选择 15 到 60 秒关键片段进行 AI 辅助复盘。
                   </span>
                 </div>
               </template>
@@ -379,7 +379,7 @@
                   @loadedmetadata="handleClipVideoMetadataLoaded">
                 </video>
                 <div v-else class="video-empty-state">
-                  <div class="video-empty-title">当前片段暂不可播放</div>
+                    <div class="video-empty-title">当前片段暂不可播放</div>
                   <div>{{ getSelectedClipPlaybackHint() }}</div>
                 </div>
 
@@ -446,7 +446,7 @@
         </div>
         
         <div class="no-results" v-if="!currentAnalysis">
-          <el-empty description="暂无分析结果"></el-empty>
+          <el-empty description="暂无素材结果"></el-empty>
         </div>
       </div>
       
@@ -507,7 +507,7 @@ export default {
       clipSubmitting: false,
       selectedClipAnalysis: null,
       clipPollingTimer: null,
-      // 分片上传相关状态
+      // 鍒嗙墖涓婁紶鐩稿叧鐘舵€?
       chunkedUpload: {
         isUploading: false,
         progress: 0,
@@ -519,7 +519,7 @@ export default {
         uploadSpeed: 0,
         estimatedTime: 0
       },
-      // 分析进度轮询相关
+      // 鍒嗘瀽杩涘害杞鐩稿叧
       pollingIntervals: {}
     }
   },
@@ -545,7 +545,7 @@ export default {
   },
   
   beforeUnmount() {
-    // 清理轮询
+    // 娓呯悊杞
     this.cleanupPolling()
     this.stopClipPolling()
   },
@@ -553,7 +553,7 @@ export default {
     async loadMatches() {
       try {
         const response = await getMatches({ page_size: 100 })
-        // request拦截器已经处理了响应，直接使用response
+        // request鎷︽埅鍣ㄥ凡缁忓鐞嗕簡鍝嶅簲锛岀洿鎺ヤ娇鐢╮esponse
         this.matches = response.results || response
       } catch (error) {
         console.error('加载比赛列表失败:', error)
@@ -565,10 +565,10 @@ export default {
       this.loading = true
       try {
         const response = await getCoachVideoAnalyses()
-        // request拦截器已经处理了响应，直接使用response
+        // request鎷︽埅鍣ㄥ凡缁忓鐞嗕簡鍝嶅簲锛岀洿鎺ヤ娇鐢╮esponse
         this.analysisList = response.results || response
         
-        // 为正在处理的分析任务启动轮询
+        // 涓烘鍦ㄥ鐞嗙殑鍒嗘瀽浠诲姟鍚姩杞
         this.analysisList.forEach(item => {
           if (item.status === 'processing') {
             this.startPolling(item.id)
@@ -587,21 +587,21 @@ export default {
       const isLt500M = file.size / 1024 / 1024 < 500
       
       if (!isVideo) {
-        this.$message.error('请上传视频文件！')
+        this.$message.error('请上传视频文件')
         return false
       }
       
-      // 如果文件大于500MB，使用分片上传
+      // 濡傛灉鏂囦欢澶т簬500MB锛屼娇鐢ㄥ垎鐗囦笂浼?
       if (!isLt500M) {
-        // 检查是否选择了比赛
+        // 妫€鏌ユ槸鍚﹂€夋嫨浜嗘瘮璧?
         if (!this.uploadForm.match_id) {
           this.$message.error('请先选择比赛')
           return false
         }
         
-        // 使用分片上传
+        // 浣跨敤鍒嗙墖涓婁紶
         this.handleChunkedUpload(file)
-        return false // 阻止默认上传
+        return false // 闃绘榛樿涓婁紶
       }
       
       return true
@@ -612,18 +612,18 @@ export default {
         this.$message.success('视频上传成功，分析任务已启动')
         this.loadAnalysisList()
       } else {
-        this.$message.error(response.message || '上传失败')
+        this.$message.error(response.message || '涓婁紶澶辫触')
       }
     },
     
     handleUploadError() {
-      this.$message.error('视频上传失败')
+        this.$message.error('视频上传失败')
     },
     
     async viewResults(row) {
       try {
         const response = await getVideoAnalysisResults(row.id)
-        // request拦截器已经处理了响应，直接使用response
+        // request鎷︽埅鍣ㄥ凡缁忓鐞嗕簡鍝嶅簲锛岀洿鎺ヤ娇鐢╮esponse
         this.currentAnalysis = response
         this.pendingSeekTime = null
         this.pendingClipSeekTime = null
@@ -634,8 +634,8 @@ export default {
         this.resultsDialogVisible = true
         await this.loadClipAnalysisList()
       } catch (error) {
-        console.error('获取分析结果失败:', error)
-        this.$message.error('获取分析结果失败')
+        console.error('获取素材结果失败:', error)
+        this.$message.error('获取素材结果失败')
       }
     },
     async loadClipAnalysisList() {
@@ -645,8 +645,8 @@ export default {
         const response = await getVideoClipAnalyses(this.currentAnalysis.id)
         this.clipAnalysisList = Array.isArray(response) ? response : (response.results || [])
       } catch (error) {
-        console.error('??????????:', error)
-        this.$message.error('??????????')
+        console.error('加载片段分析列表失败:', error)
+        this.$message.error('加载片段分析列表失败')
       } finally {
         this.clipAnalysisLoading = false
       }
@@ -666,7 +666,7 @@ export default {
             this.stopClipPolling()
           }
         } catch (error) {
-          console.error('??????????:', error)
+          console.error('轮询片段分析状态失败:', error)
           this.stopClipPolling()
         }
       }, 3000)
@@ -701,15 +701,15 @@ export default {
           start_time: Number(this.clipForm.start_time),
           end_time: Number(this.clipForm.end_time)
         })
-        this.$message.success(response.message || '?????????')
+        this.$message.success(response.message || '片段分析任务已启动')
         await this.loadClipAnalysisList()
         if (response.clip_analysis_id) {
           await this.viewClipAnalysisDetail(response.clip_analysis_id)
           this.startClipPolling(response.clip_analysis_id)
         }
       } catch (error) {
-        console.error('????????:', error)
-        this.$message.error(error.message || '????????')
+        console.error('创建片段分析失败:', error)
+        this.$message.error(error.message || '创建片段分析失败')
       } finally {
         this.clipSubmitting = false
       }
@@ -727,15 +727,15 @@ export default {
           this.stopClipPolling()
         }
       } catch (error) {
-        console.error('??????????:', error)
-        this.$message.error('??????????')
+        console.error('获取片段分析详情失败:', error)
+        this.$message.error('获取片段分析详情失败')
       }
     },
 
     setCurrentTimeAsClipStart() {
       const video = this.$refs.analysisVideo
       if (!video) {
-        this.$message.warning('褰撳墠娌℃湁鍙敤鐨勬暣鍦鸿棰戞挱鏀惧櫒')
+        this.$message.warning('当前整场素材不可播放，无法读取当前时间')
         return
       }
       this.clipForm.start_time = Math.floor(video.currentTime || 0)
@@ -744,7 +744,7 @@ export default {
     setCurrentTimeAsClipEnd() {
       const video = this.$refs.analysisVideo
       if (!video) {
-        this.$message.warning('褰撳墠娌℃湁鍙敤鐨勬暣鍦鸿棰戞挱鏀惧櫒')
+        this.$message.warning('当前整场素材不可播放，无法读取当前时间')
         return
       }
       this.clipForm.end_time = Math.floor(video.currentTime || 0)
@@ -764,14 +764,14 @@ export default {
     async checkStatus(row) {
       try {
         const response = await getVideoAnalysisStatus(row.id)
-        // 更新进度信息
+        // 鏇存柊杩涘害淇℃伅
         const index = this.analysisList.findIndex(item => item.id === row.id)
         if (index !== -1) {
           this.$set(this.analysisList[index], 'progress', response.progress || 0)
           this.$set(this.analysisList[index], 'status', response.status)
           this.$set(this.analysisList[index], 'status_display', response.status_display)
           
-          // 如果状态变为completed，停止轮询
+          // 濡傛灉鐘舵€佸彉涓篶ompleted锛屽仠姝㈣疆璇?
           if (response.status === 'completed' || response.status === 'failed') {
             this.stopPolling(row.id)
           }
@@ -784,12 +784,12 @@ export default {
       }
     },
     
-    // 开始轮询分析状态
+    // 寮€濮嬭疆璇㈠垎鏋愮姸鎬?
     startPolling(analysisId) {
-      // 如果已经在轮询，先停止
+      // 濡傛灉宸茬粡鍦ㄨ疆璇紝鍏堝仠姝?
       this.stopPolling(analysisId)
       
-      // 开始新的轮询
+      // 寮€濮嬫柊鐨勮疆璇?
       const intervalId = setInterval(async () => {
         try {
           const response = await getVideoAnalysisStatus(analysisId)
@@ -799,21 +799,21 @@ export default {
             this.$set(this.analysisList[index], 'status', response.status)
             this.$set(this.analysisList[index], 'status_display', response.status_display)
             
-            // 如果状态变为completed或failed，停止轮询
+            // 濡傛灉鐘舵€佸彉涓篶ompleted鎴杅ailed锛屽仠姝㈣疆璇?
             if (response.status === 'completed' || response.status === 'failed') {
               this.stopPolling(analysisId)
             }
           }
         } catch (error) {
-          console.error(`轮询分析状态失败 (ID: ${analysisId}):`, error)
+          console.error(`杞鍒嗘瀽鐘舵€佸け璐?(ID: ${analysisId}):`, error)
           this.stopPolling(analysisId)
         }
-      }, 5000) // 每5秒轮询一次
+      }, 5000) // 姣?绉掕疆璇竴娆?
       
       this.pollingIntervals[analysisId] = intervalId
     },
     
-    // 停止轮询
+    // 鍋滄杞
     stopPolling(analysisId) {
       if (this.pollingIntervals[analysisId]) {
         clearInterval(this.pollingIntervals[analysisId])
@@ -821,7 +821,7 @@ export default {
       }
     },
     
-    // 清理所有轮询
+    // 娓呯悊鎵€鏈夎疆璇?
     cleanupPolling() {
       Object.keys(this.pollingIntervals).forEach(analysisId => {
         clearInterval(this.pollingIntervals[analysisId])
@@ -829,10 +829,10 @@ export default {
       this.pollingIntervals = {}
     },
     
-    // 分片上传相关方法
+    // 鍒嗙墖涓婁紶鐩稿叧鏂规硶
     async handleChunkedUpload(file) {
       if (!this.uploadForm.match_id) {
-        this.$message.error('请先选择比赛')
+          this.$message.error('请先选择比赛')
         return false
       }
       
@@ -840,7 +840,7 @@ export default {
       const totalChunks = Math.ceil(file.size / CHUNK_SIZE)
       
       try {
-        // 初始化上传
+        // 鍒濆鍖栦笂浼?
         this.chunkedUpload.isUploading = true
         this.chunkedUpload.fileName = file.name
         this.chunkedUpload.fileSize = file.size
@@ -860,7 +860,7 @@ export default {
         const uploadId = initResponse.upload_id
         this.chunkedUpload.uploadId = uploadId
         
-        // 上传所有分片
+        // 涓婁紶鎵€鏈夊垎鐗?
         for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
           const start = chunkIndex * CHUNK_SIZE
           const end = Math.min(start + CHUNK_SIZE, file.size)
@@ -877,7 +877,7 @@ export default {
           this.chunkedUpload.uploadedChunks = chunkIndex + 1
           this.chunkedUpload.progress = Math.round(((chunkIndex + 1) / totalChunks) * 100)
           
-          // 更新上传速度估计
+          // 鏇存柊涓婁紶閫熷害浼拌
           if (chunkIndex > 0) {
             const elapsedTime = (Date.now() - this.chunkedUpload.startTime) / 1000
             const uploadedBytes = (chunkIndex + 1) * CHUNK_SIZE
@@ -887,7 +887,7 @@ export default {
           }
         }
         
-        // 完成上传
+        // 瀹屾垚涓婁紶
         await completeChunkedUpload({
           upload_id: uploadId,
           filename: file.name,
@@ -925,54 +925,6 @@ export default {
       this.$message.info('上传已取消')
     },
     
-    generateKeyMetrics() {
-      if (!this.currentAnalysis?.detection_results) return
-      
-      const stats = this.currentAnalysis.detection_results
-      const playerStats = stats.player_stats || []
-      const totalShotAttempts = playerStats.reduce((sum, item) => sum + (item.shot_attempts || 0), 0)
-      const topInvolvement = playerStats.reduce(
-        (best, item) => ((item.action_involvement || 0) > (best.action_involvement || 0) ? item : best),
-        {}
-      )
-      const fastBreakParticipants = playerStats.filter(item => (item.fast_break_involvement || 0) > 0).length
-      const topPlaymaker = stats.player_highlights?.top_playmaker?.player_name || '--'
-      const topFinisher = stats.player_highlights?.top_scorer?.player_name || '--'
-      this.keyMetrics = [
-        {
-          name: '持球推进次数',
-          value: stats.actions_recognized?.dribbling || 0,
-          description: '当前片段识别到的持球推进总次数'
-        },
-        {
-          name: '传球发起次数',
-          value: stats.actions_recognized?.passing || 0,
-          description: '当前片段识别到的传球发起总次数'
-        },
-        {
-          name: '出手尝试次数',
-          value: totalShotAttempts || stats.actions_recognized?.shooting || 0,
-          description: '当前片段内识别到的主要出手尝试'
-        },
-        {
-          name: '动作参与最高',
-          value: topInvolvement.player_name || '--',
-          description: topInvolvement.player_name
-            ? `共参与 ${topInvolvement.action_involvement || 0} 次动作`
-            : '当前片段暂无明显动作参与优势'
-        },
-        {
-          name: '快攻参与人数',
-          value: fastBreakParticipants || 0,
-          description: '当前快攻事件中涉及的球员人数'
-        },
-        {
-          name: '主要组织点 / 终结点',
-          value: `${topPlaymaker} / ${topFinisher}`,
-          description: '基于当前片段识别结果推断的核心角色'
-        }
-      ]
-    },
     
     formatDurationSeconds(seconds) {
       const totalSeconds = Number(seconds || 0)
@@ -995,7 +947,7 @@ export default {
     },
 
     exportResults() {
-      // 这里可以实现导出功能
+      // 杩欓噷鍙互瀹炵幇瀵煎嚭鍔熻兘
       this.$message.info('导出功能开发中...')
     },
     
@@ -1133,12 +1085,12 @@ export default {
 
     getVideoSectionHint() {
       if (this.canRenderBrowserVideo()) {
-        return '点击下方事件可直接跳转到对应时间点'
+        return '可结合下方片段选择与事件定位进行回看'
       }
       if (this.hasCurrentVideoUrl()) {
         return '当前视频格式可能不支持浏览器在线播放'
       }
-      return '当前未拿到可播放视频地址，播放器将显示为提示信息'
+      return '当前未获取到可播放视频地址，将显示为提示信息'
     },
 
     getCurrentPlaybackMessage() {
@@ -1148,7 +1100,7 @@ export default {
       if (!this.hasCurrentVideoUrl()) {
         return '当前分析记录没有可用的视频地址，暂时无法进行录像回看。'
       }
-      return '当前视频格式可能不支持浏览器在线播放，建议上传 MP4（H.264）格式视频，或等待系统转码后播放。'
+      return '当前视频格式可能不支持浏览器在线播放，建议使用 MP4（H.264）格式，或等待系统生成可播放版本。'
     },
 
     openOriginalVideo() {
@@ -1171,7 +1123,7 @@ export default {
       if (this.selectedClipAnalysis?.failure_reason) {
         return this.selectedClipAnalysis.failure_reason
       }
-      return '当前片段视频不可播放，请检查片段生成状态'
+      return '当前片段视频不可播放，请检查片段生成状态。'
     },
 
     getSelectedClipEventTimeline() {
@@ -1221,34 +1173,6 @@ export default {
       return NaN
     },
 
-    canSeekToEvent(event) {
-      const seekSeconds = this.getEventSeekSeconds(event)
-      return this.canRenderBrowserVideo() && Number.isFinite(seekSeconds) && seekSeconds >= 0
-    },
-
-    getEventSeekHint(event) {
-      if (!this.hasCurrentVideoUrl()) {
-        return '当前没有可播放视频地址，无法跳转回看'
-      }
-      if (!this.isCurrentVideoBrowserPlayable()) {
-        return '当前视频格式不支持浏览器在线播放，无法在页面内跳转回看'
-      }
-
-      const seekSeconds = this.getEventSeekSeconds(event)
-      if (!Number.isFinite(seekSeconds) || seekSeconds < 0) {
-        return '当前事件缺少合法的跳转时间'
-      }
-
-      return '跳转到该事件对应时间点播放'
-    },
-
-    getEventSeekActionText(event) {
-      if (!this.hasCurrentVideoUrl()) return '无法回看'
-      if (!this.isCurrentVideoBrowserPlayable()) return '格式不支持'
-      const seekSeconds = this.getEventSeekSeconds(event)
-      if (!Number.isFinite(seekSeconds) || seekSeconds < 0) return '时间缺失'
-      return '跳转回看'
-    },
 
     seekToTime(seconds) {
       const video = this.$refs.analysisVideo
@@ -1334,284 +1258,6 @@ export default {
       return '结果来源信息暂不可用'
     },
 
-    getCurrentResultNotice() {
-      const source = this.getCurrentResultSource()
-      const samplingMode = this.getCurrentSamplingMode()
-      const sampledFrames = this.getCurrentSampledFrameCount()
-      const failureReason = this.getCurrentFailureReason()
-
-      if (source === 'fallback') {
-        const reasonText = failureReason ? `本次真实分析未能稳定完成，系统已自动回退到模拟结果以保证页面可查看。回退原因：${failureReason}。` : '本次真实分析未能稳定完成，系统已自动回退到模拟结果以保证页面可查看。'
-        return `${reasonText} 当前页面中的时间轴、球员亮点和统计更适合用于演示系统流程，不建议按真实比赛结论解读。`
-      }
-
-      if (source === 'real') {
-        if (samplingMode === 'extreme_sampling' || samplingMode === 'very_large_video') {
-          return `本次结果来自真实视频识别，但由于视频体积较大，系统采用了 ${this.getSamplingModeLabel(samplingMode)}。当前结论更适合辅助回看片段和定位关键事件，动作与战术结果请结合时间轴可靠性一起解读。`
-        }
-
-        if (sampledFrames > 0) {
-          return '本次结果来自真实视频识别，当前页面适合用于回看片段、查看动作事件和辅助判断球员角色。若某些传统技术统计偏少，请优先参考行为指标和事件时间轴。'
-        }
-      }
-
-      return '当前结果可用于辅助回看视频、定位关键事件和理解球员角色，建议结合事件时间轴与可靠性标签一起解读。'
-    },
-
-    getCurrentResultStatusItems() {
-      const items = [
-        {
-          key: 'source',
-          label: '结果类型',
-          value: this.getResultSourceLabel(this.getCurrentResultSource())
-        },
-        {
-          key: 'stage',
-          label: '处理阶段',
-          value: this.getCurrentResultStage() ? this.getResultStageLabel(this.getCurrentResultStage()) : ''
-        },
-        {
-          key: 'sampling',
-          label: '分析策略',
-          value: this.getCurrentSamplingMode() ? this.getSamplingModeLabel(this.getCurrentSamplingMode()) : ''
-        },
-        {
-          key: 'reliability',
-          label: '整体可靠性',
-          value: this.getCurrentResultReliabilityLabel()
-        }
-      ]
-
-      return items.filter(item => item.value)
-    },
-
-    getCurrentInterpretationHint() {
-      const source = this.getCurrentResultSource()
-      if (source === 'fallback') {
-        return '提示：当前为模拟兜底结果，适合演示系统流程与页面联动，不建议作为真实比赛分析结论。'
-      }
-
-      if (this.getCurrentSamplingMode()) {
-        return '提示：当前结果已结合采样分析策略生成。采样越保守，越适合用于事件定位、片段回看和角色判断，不宜过度解读为完整技术统计。'
-      }
-
-      return '提示：当前结果更适合用于辅助回看视频和理解事件脉络，传统得分、助攻、篮板等字段仅作参考。'
-    },
-
-    getCurrentResultReliability() {
-      return this.currentAnalysis?.detection_results?.result_reliability || {}
-    },
-
-    getCurrentResultReliabilityLabel() {
-      return this.getCurrentResultReliability().label
-        ? `可靠性${this.getCurrentResultReliability().label}`
-        : ''
-    },
-
-    getCurrentResultReliabilityDescription() {
-      return this.getCurrentResultReliability().description || ''
-    },
-
-    getTimelineInterpretationHint() {
-      if (this.isCurrentFallbackResult()) {
-        return '当前时间轴来自兜底结果，适合演示播放定位流程。'
-      }
-      return '可靠性标签基于当前识别置信度，建议结合视频回看一起判断。'
-    },
-
-    getResultStageLabel(stage) {
-      if (stage === 'completed') return '真实分析完成'
-      if (stage === 'fallback_completed') return '已回退并完成'
-      return stage || '--'
-    },
-
-    getSamplingModeLabel(mode) {
-      if (mode === 'full_frame') return '全帧分析'
-      if (mode === 'medium_video') return '中视频保守采样'
-      if (mode === 'large_video') return '大视频采样分析'
-      if (mode === 'very_large_video') return '超大视频强采样'
-      if (mode === 'extreme_sampling') return '极限采样分析'
-      return mode || '--'
-    },
-
-    getResultSourceTagType(source) {
-      if (source === 'real') return 'success'
-      if (source === 'fallback') return 'warning'
-      return 'info'
-    },
-
-    getActionSummaryItems() {
-      const summary = this.currentAnalysis?.detection_results?.actions_recognized || {}
-      const actionMap = [
-        { key: 'passing', label: '传球识别' },
-        { key: 'shooting', label: '投篮识别' },
-        { key: 'dribbling', label: '运球识别' },
-        { key: 'rebound', label: '篮板识别' },
-        { key: 'steal', label: '抢断识别' },
-        { key: 'block', label: '盖帽识别' }
-      ]
-
-      return actionMap
-        .map(item => ({
-          ...item,
-          value: summary[item.key] || 0
-        }))
-        .filter(item => item.value > 0)
-    },
-
-    getTacticSummaryItems() {
-      const summary = this.currentAnalysis?.detection_results?.tactics_recognized || {}
-      const tacticMap = [
-        { key: 'pick_and_roll', label: '挡拆识别' },
-        { key: 'fast_break', label: '快攻识别' },
-        { key: 'zone_defense', label: '区域联防' },
-        { key: 'man_to_man', label: '人盯人' },
-        { key: 'isolation', label: '单打识别' }
-      ]
-
-      return tacticMap
-        .map(item => ({
-          ...item,
-          value: summary[item.key] || 0
-        }))
-        .filter(item => item.value > 0)
-    },
-
-    getPlayerHighlights() {
-      return this.currentAnalysis?.detection_results?.player_highlights || {}
-    },
-
-    getPlayerHighlightItems() {
-      const highlights = this.getPlayerHighlights()
-      const items = [
-        { key: 'top_scorer', label: '主要得分点' },
-        { key: 'top_playmaker', label: '组织核心' },
-        { key: 'top_ball_handler', label: '持球推进点' },
-        { key: 'top_rebounder', label: '篮板支点' },
-        { key: 'top_defender', label: '防守亮点' }
-      ]
-
-      return items
-        .map(item => {
-          const entry = highlights[item.key] || {}
-          const metric = entry.metric || ''
-          const value = entry.value ?? 0
-          const secondaryMetric = entry.secondary_metric || ''
-          const secondaryValue = entry.secondary_value ?? 0
-
-          return {
-            ...item,
-            label: this.resolveHighlightLabel(item.key, item.label, metric),
-            playerName: entry.player_name || '--',
-            valueText: this.formatHighlightValue(metric, value, secondaryMetric, secondaryValue)
-          }
-        })
-        .filter(item => item.playerName !== '--')
-    },
-
-    resolveHighlightLabel(key, defaultLabel, metric) {
-      if (key === 'top_scorer' && metric === 'field_goal_attempted') {
-        return '主要终结点'
-      }
-      return defaultLabel
-    },
-
-    getPlayerHighlightSummary() {
-      return this.getPlayerHighlights().summary || []
-    },
-
-    formatHighlightValue(metric, value, secondaryMetric, secondaryValue) {
-      const metricLabelMap = {
-        points: '分',
-        assists: '次助攻',
-        passes: '次传球发起',
-        rebounds: '个篮板',
-        steals: '次抢断',
-        dribbles: '次运球',
-        field_goal_attempted: '次出手'
-      }
-
-      if (metric === 'steals' && secondaryMetric === 'blocks') {
-        return `${value}次抢断 / ${secondaryValue}次盖帽`
-      }
-
-      const suffix = metricLabelMap[metric] || ''
-      return suffix ? `${value}${suffix}` : `${value}`
-    },
-
-    hasAnalysisSummary() {
-      return this.getAnalysisInsights().length > 0 || this.getAnalysisRecommendations().length > 0
-    },
-
-    getAnalysisInsights() {
-      return this.currentAnalysis?.detection_results?.analysis_summary?.key_insights || []
-    },
-
-    getAnalysisRecommendations() {
-      return this.currentAnalysis?.detection_results?.analysis_summary?.recommendations || []
-    },
-
-    getAnalysisExplanations() {
-      return this.currentAnalysis?.detection_results?.analysis_explanations || {}
-    },
-
-    getTacticExplanationItems() {
-      return this.getAnalysisExplanations().tactic_reasons || []
-    },
-
-    getPlayerRoleExplanationItems() {
-      return this.getAnalysisExplanations().player_role_reasons || []
-    },
-
-    hasAnalysisExplanations() {
-      return this.getTacticExplanationItems().length > 0 || this.getPlayerRoleExplanationItems().length > 0
-    },
-
-    hasTeamComparison() {
-      return this.getTeamComparisonSummary().length > 0
-    },
-
-    getTeamComparison() {
-      return this.currentAnalysis?.detection_results?.team_comparison || {}
-    },
-
-    getTeamComparisonHeadline() {
-      const comparison = this.getTeamComparison()
-      if (comparison.leading_team === 'team_a') {
-        return `A队当前片段领先 ${comparison.score_gap || 0} 分`
-      }
-      if (comparison.leading_team === 'team_b') {
-        return `B队当前片段领先 ${comparison.score_gap || 0} 分`
-      }
-      return '双方当前片段整体势均力敌'
-    },
-
-    getTeamComparisonSummary() {
-      return this.getTeamComparison().summary || []
-    },
-
-    getTeamComparisonItems() {
-      const leaders = this.getTeamComparison().leaders || {}
-      const metrics = [
-        { key: 'points', label: '得分优势' },
-        { key: 'field_goal_percentage', label: '命中率优势' },
-        { key: 'assists', label: '助攻优势' },
-        { key: 'rebounds', label: '篮板优势' },
-        { key: 'turnovers', label: '控球稳定性' },
-        { key: 'three_point_percentage', label: '三分效率' }
-      ]
-
-      return metrics.map(item => ({
-        ...item,
-        value: this.getTeamLeaderLabel(leaders[item.key]?.leader)
-      }))
-    },
-
-    getTeamLeaderLabel(teamKey) {
-      if (teamKey === 'team_a') return 'A队'
-      if (teamKey === 'team_b') return 'B队'
-      return '持平'
-    },
     
     getCurrentMaterialNotice() {
       const source = this.getCurrentResultSource()
@@ -1624,7 +1270,7 @@ export default {
       }
 
       if (this.getCurrentSamplingMode()) {
-        return '当前整场视频主要作为素材与片段选择来源使用。若整场回看受限或整场分析信息较弱，建议直接选择 15–60 秒关键片段进行 AI 辅助复盘。'
+        return '当前整场视频主要作为素材与片段选择来源使用。若整场回看受限或整场分析信息较弱，建议直接选择 15 到 60 秒关键片段进行 AI 辅助复盘。'
       }
 
       return '当前页面以比赛视频素材和片段分析为主。整场视频用于回看、定位关键时间点和创建片段，不再作为整场 AI 结论展示。'
@@ -1684,10 +1330,10 @@ export default {
     },
     
     formatProgressText(percentage) {
-      return `上传进度: ${percentage}%`
+      return `涓婁紶杩涘害: ${percentage}%`
     },
     
-    // 获取进度条状态
+    // 鑾峰彇杩涘害鏉＄姸鎬?
     getProgressStatus(progress) {
       if (progress >= 100) return 'success'
       if (progress >= 70) return 'warning'
@@ -1695,7 +1341,7 @@ export default {
       return 'exception'
     },
     
-    // 格式化进度显示
+    // 鏍煎紡鍖栬繘搴︽樉绀?
     formatProgress(progress) {
       if (progress === undefined || progress === null) return '0%'
       return `${Math.round(progress)}%`
@@ -2334,7 +1980,7 @@ export default {
   padding: 40px 0;
 }
 
-/* 分片上传样式 */
+/* 鍒嗙墖涓婁紶鏍峰紡 */
 .chunked-upload-progress {
   margin-top: 20px;
   padding: 15px;
@@ -2370,7 +2016,7 @@ export default {
   margin-right: 15px;
 }
 
-/* 分析进度样式 */
+/* 鍒嗘瀽杩涘害鏍峰紡 */
 .progress-text {
   font-size: 12px;
   color: #606266;
