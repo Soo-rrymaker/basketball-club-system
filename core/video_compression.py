@@ -6,6 +6,7 @@ import os
 import logging
 import subprocess
 import shutil
+import json
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,139 @@ class VideoCompressionService:
 
     def _get_ffprobe_binary(self):
         return self._resolve_binary(self.ffprobe_binary)
+
+    def _remove_output_if_exists(self, output_path):
+        """删除残留输出文件，避免误复用坏文件。"""
+        try:
+            if output_path and os.path.exists(output_path):
+                os.remove(output_path)
+        except OSError as e:
+            logger.warning(f"删除输出文件失败: {output_path}, error={e}")
+
+    def _validate_video_file(self, path):
+        """
+        使用 ffprobe 校验视频文件是否有效。
+        """
+        if not path:
+            return {
+                'valid': False,
+                'duration': None,
+                'codec': None,
+                'error': 'missing_path'
+            }
+
+        if not os.path.exists(path):
+            return {
+                'valid': False,
+                'duration': None,
+                'codec': None,
+                'error': 'file_not_found'
+            }
+
+        try:
+            if os.path.getsize(path) <= 0:
+                return {
+                    'valid': False,
+                    'duration': None,
+                    'codec': None,
+                    'error': 'empty_file'
+                }
+        except OSError as e:
+            return {
+                'valid': False,
+                'duration': None,
+                'codec': None,
+                'error': f'file_size_error: {e}'
+            }
+
+        ffprobe_binary = self._get_ffprobe_binary()
+        if not ffprobe_binary:
+            return {
+                'valid': False,
+                'duration': None,
+                'codec': None,
+                'error': 'ffprobe_not_found'
+            }
+
+        cmd = [
+            ffprobe_binary,
+            '-v', 'error',
+            '-show_entries', 'format=duration',
+            '-show_entries', 'stream=codec_type,codec_name',
+            '-of', 'json',
+            path
+        ]
+
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=30
+            )
+        except subprocess.TimeoutExpired:
+            return {
+                'valid': False,
+                'duration': None,
+                'codec': None,
+                'error': 'ffprobe_timeout'
+            }
+        except Exception as e:
+            return {
+                'valid': False,
+                'duration': None,
+                'codec': None,
+                'error': f'ffprobe_execution_error: {e}'
+            }
+
+        if result.returncode != 0:
+            return {
+                'valid': False,
+                'duration': None,
+                'codec': None,
+                'error': result.stderr.strip() or 'ffprobe_failed'
+            }
+
+        try:
+            info = json.loads(result.stdout or '{}')
+        except json.JSONDecodeError as e:
+            return {
+                'valid': False,
+                'duration': None,
+                'codec': None,
+                'error': f'ffprobe_json_error: {e}'
+            }
+
+        streams = info.get('streams', []) or []
+        video_streams = [stream for stream in streams if stream.get('codec_type') == 'video']
+        if not video_streams:
+            return {
+                'valid': False,
+                'duration': None,
+                'codec': None,
+                'error': 'missing_video_stream'
+            }
+
+        try:
+            duration = float((info.get('format', {}) or {}).get('duration', 0) or 0)
+        except (TypeError, ValueError):
+            duration = 0
+
+        codec = video_streams[0].get('codec_name')
+        if duration <= 0:
+            return {
+                'valid': False,
+                'duration': duration,
+                'codec': codec,
+                'error': 'invalid_duration'
+            }
+
+        return {
+            'valid': True,
+            'duration': duration,
+            'codec': codec,
+            'error': ''
+        }
         
     def compress_video(self, input_path, output_path=None, quality='medium', target_size_mb=None):
         """
@@ -326,6 +460,137 @@ class VideoCompressionService:
                 'message': f'Web优化失败: {str(e)}'
             }
     
+    def optimize_for_web(self, input_path, max_width=1280, max_height=720):
+        """
+        生成浏览器可播放的 Web 优化 MP4。
+        """
+        output_path = ''
+        try:
+            if not os.path.exists(input_path):
+                return {
+                    'success': False,
+                    'output_path': '',
+                    'codec': None,
+                    'duration': None,
+                    'optimized_size_mb': 0,
+                    'message': '源视频文件不存在，无法生成回看视频',
+                    'error': 'input_file_not_found'
+                }
+
+            dir_name = os.path.dirname(input_path)
+            file_name = os.path.basename(input_path)
+            ffmpeg_binary = self._get_ffmpeg_binary()
+            if not ffmpeg_binary:
+                return {
+                    'success': False,
+                    'output_path': '',
+                    'codec': None,
+                    'duration': None,
+                    'optimized_size_mb': 0,
+                    'error': 'ffmpeg_not_found',
+                    'message': 'FFmpeg 不可用，无法生成浏览器兼容的回看视频'
+                }
+
+            name, _ = os.path.splitext(file_name)
+            output_path = os.path.join(dir_name, 'web_optimized', f"{name}_web.mp4")
+            os.makedirs(os.path.dirname(output_path), exist_ok=True)
+            self._remove_output_if_exists(output_path)
+
+            cmd = [
+                ffmpeg_binary, '-i', input_path,
+                '-map', '0:v:0',
+                '-map', '0:a:0?',
+                '-vf', f'scale=w={max_width}:h={max_height}:force_original_aspect_ratio=decrease',
+                '-c:v', 'libx264',
+                '-pix_fmt', 'yuv420p',
+                '-profile:v', 'main',
+                '-level', '4.0',
+                '-crf', '23',
+                '-preset', 'medium',
+                '-c:a', 'aac',
+                '-b:a', '128k',
+                '-movflags', '+faststart',
+                '-y', output_path
+            ]
+
+            logger.info(f"执行Web优化命令: {' '.join(cmd)}")
+
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=1800
+            )
+
+            if result.returncode != 0:
+                self._remove_output_if_exists(output_path)
+                logger.error(f"Web优化失败: {result.stderr}")
+                return {
+                    'success': False,
+                    'output_path': output_path,
+                    'codec': None,
+                    'duration': None,
+                    'optimized_size_mb': 0,
+                    'error': result.stderr.strip() or 'ffmpeg_failed',
+                    'message': 'Web优化失败'
+                }
+
+            validation = self._validate_video_file(output_path)
+            if not validation.get('valid'):
+                self._remove_output_if_exists(output_path)
+                logger.error(f"Web优化输出校验失败: {validation.get('error')}")
+                return {
+                    'success': False,
+                    'output_path': output_path,
+                    'codec': validation.get('codec'),
+                    'duration': validation.get('duration'),
+                    'optimized_size_mb': 0,
+                    'message': 'Web优化输出无效，已清理残缺文件',
+                    'error': validation.get('error') or 'invalid_optimized_video'
+                }
+
+            original_size = os.path.getsize(input_path)
+            optimized_size = os.path.getsize(output_path)
+            optimization_ratio = (1 - optimized_size / original_size) * 100 if original_size else 0
+
+            return {
+                'success': True,
+                'input_path': input_path,
+                'output_path': output_path,
+                'codec': validation.get('codec'),
+                'duration': validation.get('duration'),
+                'original_size_mb': round(original_size / (1024 * 1024), 2),
+                'optimized_size_mb': round(optimized_size / (1024 * 1024), 2),
+                'optimization_ratio': round(optimization_ratio, 2),
+                'resolution': f"{max_width}x{max_height}",
+                'message': f'Web优化成功，优化率: {optimization_ratio:.1f}%',
+                'error': ''
+            }
+        except subprocess.TimeoutExpired:
+            self._remove_output_if_exists(output_path)
+            logger.error("Web优化超时")
+            return {
+                'success': False,
+                'output_path': output_path,
+                'codec': None,
+                'duration': None,
+                'optimized_size_mb': 0,
+                'message': 'Web优化超时，已清理残缺文件',
+                'error': 'web_optimization_timeout'
+            }
+        except Exception as e:
+            self._remove_output_if_exists(output_path)
+            logger.error(f"Web优化失败: {str(e)}")
+            return {
+                'success': False,
+                'output_path': output_path,
+                'codec': None,
+                'duration': None,
+                'optimized_size_mb': 0,
+                'error': str(e),
+                'message': f'Web优化失败: {str(e)}'
+            }
+
     def extract_thumbnail(self, input_path, time_seconds=10):
         """
         提取视频缩略图

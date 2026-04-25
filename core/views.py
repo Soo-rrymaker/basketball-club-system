@@ -526,8 +526,17 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
             original_path.parent / 'compressed' / f'{stem}_low.mp4',
         ]
 
+        from .video_compression import video_compression_service
+
         for candidate in candidate_paths:
             if candidate.exists():
+                validation = video_compression_service._validate_video_file(str(candidate))
+                if not validation.get('valid'):
+                    try:
+                        candidate.unlink()
+                    except OSError:
+                        pass
+                    continue
                 return self._build_media_url_from_path(candidate), 'local_playback'
 
         original_ext = original_path.suffix.lstrip('.').lower()
@@ -565,6 +574,10 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
         output_path = conversion_result.get('output_path') or ''
         if not output_path:
             return '', '', 'playback_output_missing'
+
+        validation = video_compression_service._validate_video_file(output_path)
+        if not validation.get('valid'):
+            return '', '', validation.get('error') or 'invalid_playback_output'
 
         playback_url = self._build_media_url_from_path(output_path)
         if not playback_url:
