@@ -1,8 +1,12 @@
 from django.shortcuts import render
 from django.conf import settings
+from django.http import FileResponse, Http404, HttpResponse, StreamingHttpResponse
+from django.utils._os import safe_join
 
 # Create your views here.
 import os
+import mimetypes
+import re
 import threading
 from pathlib import Path
 
@@ -31,6 +35,87 @@ def error_response(message='error', code=400):
         'message': message,
         'data': None
     }, status=code)
+
+
+def _stream_file_range(file_obj, start, end, chunk_size=8192):
+    """按字节范围流式返回文件内容，支持浏览器视频 seek。"""
+    try:
+        file_obj.seek(start)
+        remaining = end - start + 1
+        while remaining > 0:
+            chunk = file_obj.read(min(chunk_size, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+    finally:
+        file_obj.close()
+
+
+def serve_media(request, path):
+    """在 DEBUG 下为 media 文件提供基础的 Range 支持。"""
+    if not settings.DEBUG:
+        raise Http404
+
+    try:
+        full_path = safe_join(str(settings.MEDIA_ROOT), path)
+    except ValueError as exc:
+        raise Http404 from exc
+
+    if not full_path or not os.path.isfile(full_path):
+        raise Http404
+
+    file_size = os.path.getsize(full_path)
+    content_type, _ = mimetypes.guess_type(full_path)
+    content_type = content_type or 'application/octet-stream'
+    range_header = request.headers.get('Range') or request.META.get('HTTP_RANGE')
+
+    if not range_header:
+        response = FileResponse(open(full_path, 'rb'), content_type=content_type)
+        response['Content-Length'] = str(file_size)
+        response['Accept-Ranges'] = 'bytes'
+        return response
+
+    match = re.match(r'bytes=(\d*)-(\d*)$', range_header.strip())
+    if not match:
+        response = HttpResponse(status=416)
+        response['Content-Range'] = f'bytes */{file_size}'
+        response['Accept-Ranges'] = 'bytes'
+        return response
+
+    start_text, end_text = match.groups()
+    if start_text == '' and end_text == '':
+        response = HttpResponse(status=416)
+        response['Content-Range'] = f'bytes */{file_size}'
+        response['Accept-Ranges'] = 'bytes'
+        return response
+
+    if start_text == '':
+        length = int(end_text)
+        start = max(file_size - length, 0)
+        end = file_size - 1
+    else:
+        start = int(start_text)
+        end = int(end_text) if end_text else file_size - 1
+
+    if start >= file_size or start < 0 or end < start:
+        response = HttpResponse(status=416)
+        response['Content-Range'] = f'bytes */{file_size}'
+        response['Accept-Ranges'] = 'bytes'
+        return response
+
+    end = min(end, file_size - 1)
+    length = end - start + 1
+    file_obj = open(full_path, 'rb')
+    response = StreamingHttpResponse(
+        _stream_file_range(file_obj, start, end),
+        status=206,
+        content_type=content_type
+    )
+    response['Content-Length'] = str(length)
+    response['Content-Range'] = f'bytes {start}-{end}/{file_size}'
+    response['Accept-Ranges'] = 'bytes'
+    return response
 
 # ==================== 认证视图 ====================
 class LoginView(TokenObtainPairView):
