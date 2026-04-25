@@ -526,3 +526,44 @@ class VideoAnalysis(models.Model):
     
     def __str__(self):
         return f"{self.match.event.name} - {self.match.team_a} vs {self.match.team_b}"
+
+
+class VideoClipAnalysis(models.Model):
+    """视频片段分析记录"""
+    STATUS_CHOICES = [
+        ('pending', '待处理'),
+        ('processing', '处理中'),
+        ('completed', '已完成'),
+        ('failed', '失败'),
+    ]
+
+    source_video_analysis = models.ForeignKey(
+        VideoAnalysis,
+        on_delete=models.CASCADE,
+        related_name='clip_analyses',
+        verbose_name='原始整场视频分析',
+    )
+    start_time = models.FloatField('片段开始时间(秒)')
+    end_time = models.FloatField('片段结束时间(秒)')
+    duration = models.FloatField('片段时长(秒)', default=0)
+    clip_file = models.FileField('片段视频文件', upload_to='videos/clips/', null=True, blank=True)
+    status = models.CharField('状态', max_length=20, choices=STATUS_CHOICES, default='pending')
+    detection_results = models.JSONField('检测结果', null=True, blank=True)
+    analysis_result = models.JSONField('分析结果', null=True, blank=True)
+    failure_reason = models.TextField('失败原因', blank=True, default='')
+    created_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='video_clip_analyses')
+    created_at = models.DateTimeField('创建时间', auto_now_add=True)
+    updated_at = models.DateTimeField('更新时间', auto_now=True)
+    completed_at = models.DateTimeField('完成时间', null=True, blank=True)
+
+    class Meta:
+        db_table = 'video_clip_analysis'
+        verbose_name = '视频片段分析'
+        verbose_name_plural = '视频片段分析'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return (
+            f"Clip {self.start_time:.1f}s-{self.end_time:.1f}s "
+            f"for VideoAnalysis #{self.source_video_analysis_id}"
+        )

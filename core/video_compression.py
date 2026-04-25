@@ -591,6 +591,169 @@ class VideoCompressionService:
                 'message': f'Web优化失败: {str(e)}'
             }
 
+    def extract_clip(self, input_path, start_time, end_time, output_path=None):
+        """
+        从原视频截取指定时间段，并直接输出浏览器兼容 MP4。
+        """
+        final_output_path = output_path or ''
+        try:
+            if not os.path.exists(input_path):
+                return {
+                    'success': False,
+                    'output_path': '',
+                    'codec': None,
+                    'duration': None,
+                    'optimized_size_mb': 0,
+                    'message': '源视频文件不存在，无法截取片段',
+                    'error': 'input_file_not_found'
+                }
+
+            try:
+                start_time = float(start_time)
+                end_time = float(end_time)
+            except (TypeError, ValueError):
+                return {
+                    'success': False,
+                    'output_path': '',
+                    'codec': None,
+                    'duration': None,
+                    'optimized_size_mb': 0,
+                    'message': '片段时间参数无效',
+                    'error': 'invalid_time_range'
+                }
+
+            if start_time < 0 or end_time <= start_time:
+                return {
+                    'success': False,
+                    'output_path': '',
+                    'codec': None,
+                    'duration': None,
+                    'optimized_size_mb': 0,
+                    'message': '片段开始/结束时间不合法',
+                    'error': 'invalid_time_range'
+                }
+
+            ffmpeg_binary = self._get_ffmpeg_binary()
+            if not ffmpeg_binary:
+                return {
+                    'success': False,
+                    'output_path': '',
+                    'codec': None,
+                    'duration': None,
+                    'optimized_size_mb': 0,
+                    'message': 'FFmpeg 不可用，无法截取片段',
+                    'error': 'ffmpeg_not_found'
+                }
+
+            clip_duration = end_time - start_time
+            input_dir = os.path.dirname(input_path)
+            input_name = os.path.basename(input_path)
+            input_stem, _ = os.path.splitext(input_name)
+
+            if not final_output_path:
+                safe_start = int(start_time * 1000)
+                safe_end = int(end_time * 1000)
+                final_output_path = os.path.join(
+                    input_dir,
+                    'clips',
+                    f'{input_stem}_{safe_start}_{safe_end}.mp4'
+                )
+
+            os.makedirs(os.path.dirname(final_output_path), exist_ok=True)
+            self._remove_output_if_exists(final_output_path)
+
+            cmd = [
+                ffmpeg_binary,
+                '-ss', str(start_time),
+                '-i', input_path,
+                '-t', str(clip_duration),
+                '-map', '0:v:0',
+                '-map', '0:a:0?',
+                '-c:v', 'libx264',
+                '-pix_fmt', 'yuv420p',
+                '-profile:v', 'main',
+                '-level', '4.0',
+                '-preset', 'medium',
+                '-crf', '23',
+                '-c:a', 'aac',
+                '-b:a', '128k',
+                '-movflags', '+faststart',
+                '-y',
+                final_output_path,
+            ]
+
+            logger.info(f"执行片段截取命令: {' '.join(cmd)}")
+
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=1800
+            )
+
+            if result.returncode != 0:
+                self._remove_output_if_exists(final_output_path)
+                logger.error(f"片段截取失败: {result.stderr}")
+                return {
+                    'success': False,
+                    'output_path': final_output_path,
+                    'codec': None,
+                    'duration': None,
+                    'optimized_size_mb': 0,
+                    'message': '片段截取失败',
+                    'error': result.stderr.strip() or 'ffmpeg_clip_failed'
+                }
+
+            validation = self._validate_video_file(final_output_path)
+            if not validation.get('valid'):
+                self._remove_output_if_exists(final_output_path)
+                logger.error(f"片段输出校验失败: {validation.get('error')}")
+                return {
+                    'success': False,
+                    'output_path': final_output_path,
+                    'codec': validation.get('codec'),
+                    'duration': validation.get('duration'),
+                    'optimized_size_mb': 0,
+                    'message': '片段文件无效，已清理残缺文件',
+                    'error': validation.get('error') or 'invalid_clip_video'
+                }
+
+            optimized_size = os.path.getsize(final_output_path)
+            return {
+                'success': True,
+                'input_path': input_path,
+                'output_path': final_output_path,
+                'codec': validation.get('codec'),
+                'duration': validation.get('duration'),
+                'optimized_size_mb': round(optimized_size / (1024 * 1024), 2),
+                'message': '片段截取成功',
+                'error': ''
+            }
+        except subprocess.TimeoutExpired:
+            self._remove_output_if_exists(final_output_path)
+            logger.error("片段截取超时")
+            return {
+                'success': False,
+                'output_path': final_output_path,
+                'codec': None,
+                'duration': None,
+                'optimized_size_mb': 0,
+                'message': '片段截取超时，已清理残缺文件',
+                'error': 'clip_extraction_timeout'
+            }
+        except Exception as e:
+            self._remove_output_if_exists(final_output_path)
+            logger.error(f"片段截取异常: {str(e)}")
+            return {
+                'success': False,
+                'output_path': final_output_path,
+                'codec': None,
+                'duration': None,
+                'optimized_size_mb': 0,
+                'message': f'片段截取失败: {str(e)}',
+                'error': str(e)
+            }
+
     def extract_thumbnail(self, input_path, time_seconds=10):
         """
         提取视频缩略图

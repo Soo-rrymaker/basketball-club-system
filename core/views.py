@@ -724,8 +724,13 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
                 local_video_url,
             )
             playback_generation_error = ''
-            if not playback_video_url:
-                playback_video_url, playback_video_source, playback_generation_error = self._generate_playback_video(video_analysis)
+            if not playback_video_url and video_analysis.video_file:
+                try:
+                    original_ext = Path(video_analysis.video_file.path).suffix.lstrip('.').lower()
+                except Exception:
+                    original_ext = ''
+                if original_ext and original_ext not in {'mp4', 'webm', 'ogg'}:
+                    playback_generation_error = 'playback_not_ready'
             original_video_url = local_video_url or cloud_video_url
             video_url = playback_video_url or original_video_url
             video_source = playback_video_source or ('local' if local_video_url else ('cloud' if cloud_video_url else ''))
