@@ -178,7 +178,7 @@
 
     <!-- 结果查看对话框 -->
     <el-dialog
-      title="分析结果"
+      title="比赛视频素材"
       v-model="resultsDialogVisible"
       width="80%"
       top="5vh">
@@ -187,6 +187,7 @@
           <h3>{{ currentAnalysis.match_info.event_name }}</h3>
           <p>{{ currentAnalysis.match_info.team_a }} vs {{ currentAnalysis.match_info.team_b }}</p>
           <p class="text-muted">{{ formatDateTime(currentAnalysis.match_info.match_time) }}</p>
+          <p class="text-muted">AI 辅助复盘</p>
           <div v-if="getCurrentResultSource()" class="result-source-row">
             <el-tag :type="getResultSourceTagType(getCurrentResultSource())" size="small">
               {{ getResultSourceLabel(getCurrentResultSource()) }}
@@ -197,27 +198,27 @@
               回退原因：{{ getCurrentFailureReason() }}
             </span>
           </div>
-          <div v-if="getCurrentResultNotice()" class="result-notice-card">
-            <div class="result-notice-title">分析说明</div>
-            <div v-if="getCurrentResultStatusItems().length" class="result-status-grid">
+          <div v-if="getCurrentMaterialNotice()" class="result-notice-card">
+            <div class="result-notice-title">素材说明</div>
+            <div v-if="getCurrentMaterialStatusItems().length" class="result-status-grid">
               <div
-                v-for="item in getCurrentResultStatusItems()"
+                v-for="item in getCurrentMaterialStatusItems()"
                 :key="item.key"
                 class="result-status-item">
                 <span class="result-status-label">{{ item.label }}</span>
                 <span class="result-status-value">{{ item.value }}</span>
               </div>
             </div>
-            <div class="result-notice-text">{{ getCurrentResultNotice() }}</div>
+            <div class="result-notice-text">{{ getCurrentMaterialNotice() }}</div>
           </div>
         </div>
         
-        <div class="results-content" v-if="currentAnalysis.detection_results">
+        <div class="results-content">
           <div class="analysis-video-section">
             <el-card>
               <template #header>
                 <div class="video-section-header">
-                  <span>比赛录像回看</span>
+                  <span>比赛视频素材</span>
                   <div class="video-section-actions">
                     <span class="video-section-hint">{{ getVideoSectionHint() }}</span>
                     <el-button
@@ -249,13 +250,59 @@
             </el-card>
           </div>
 
+          <div class="analysis-overview-section">
+            <el-card>
+              <template #header>
+                <div>视频概览</div>
+              </template>
+              <el-row :gutter="20">
+                <el-col :span="12">
+                  <div class="summary-item">
+                    <span class="label">文件名：</span>
+                    <span class="value">{{ currentAnalysis.original_filename || '--' }}</span>
+                  </div>
+                  <div class="summary-item">
+                    <span class="label">视频时长：</span>
+                    <span class="value">{{ formatDurationSeconds(currentAnalysis.duration) }}</span>
+                  </div>
+                  <div class="summary-item">
+                    <span class="label">分辨率：</span>
+                    <span class="value">{{ currentAnalysis.resolution || '--' }}</span>
+                  </div>
+                  <div class="summary-item">
+                    <span class="label">上传时间：</span>
+                    <span class="value">{{ formatDateTime(currentAnalysis.created_at) }}</span>
+                  </div>
+                </el-col>
+                <el-col :span="12">
+                  <div class="summary-item">
+                    <span class="label">分析状态：</span>
+                    <span class="value">{{ currentAnalysis.status_display || currentAnalysis.status || '--' }}</span>
+                  </div>
+                  <div class="summary-item">
+                    <span class="label">是否支持回看：</span>
+                    <span class="value">{{ canRenderBrowserVideo() ? '支持' : '暂不支持' }}</span>
+                  </div>
+                  <div class="summary-item">
+                    <span class="label">播放状态提示：</span>
+                    <span class="value">{{ getCurrentPlaybackMessage() || '--' }}</span>
+                  </div>
+                  <div class="summary-item">
+                    <span class="label">已创建片段分析：</span>
+                    <span class="value">{{ getClipAnalysisCount() }} 个</span>
+                  </div>
+                </el-col>
+              </el-row>
+            </el-card>
+          </div>
+
           <div class="clip-analysis-section">
             <el-card>
               <template #header>
                 <div class="clip-analysis-header">
                   <span>片段分析</span>
                   <span class="clip-analysis-hint">
-                    整场视频更适合作为素材使用，建议选择 15–60 秒关键片段进行 AI 分析。
+                    整场视频更适合作为素材使用，建议选择 15–60 秒关键片段进行 AI 辅助复盘。
                   </span>
                 </div>
               </template>
@@ -307,7 +354,7 @@
               </div>
 
               <div v-if="selectedClipAnalysis" class="clip-analysis-detail">
-                <el-divider>片段结果</el-divider>
+                <el-divider>AI 辅助复盘</el-divider>
                 <div class="clip-analysis-detail-header">
                   <div>
                     <strong>{{ selectedClipAnalysis.start_time }}s - {{ selectedClipAnalysis.end_time }}s</strong>
@@ -396,301 +443,9 @@
               </div>
             </el-card>
           </div>
-
-          <el-tabs v-model="activeTab">
-            <el-tab-pane label="球员统计" name="player_stats">
-              <div class="player-stats-hint">
-                当前页优先展示基于识别结果更稳定的行为型指标；得分、助攻、篮板等传统统计在当前阶段仅作辅助参考。
-              </div>
-              <el-table :data="playerStats" border>
-                <el-table-column prop="player_name" label="球员" width="150"></el-table-column>
-                <el-table-column prop="team" label="球队" width="120"></el-table-column>
-                <el-table-column prop="ball_advances" label="持球推进" width="110"></el-table-column>
-                <el-table-column prop="pass_initiations" label="传球发起" width="110"></el-table-column>
-                <el-table-column prop="shot_attempts" label="出手尝试" width="110"></el-table-column>
-                <el-table-column prop="action_involvement" label="动作参与度" width="120"></el-table-column>
-                <el-table-column prop="fast_break_involvement" label="快攻参与" width="110"></el-table-column>
-                <el-table-column prop="points" label="得分参考" width="100"></el-table-column>
-                <el-table-column prop="assists" label="助攻参考" width="100"></el-table-column>
-                <el-table-column prop="rebounds" label="篮板参考" width="100"></el-table-column>
-                <el-table-column prop="field_goal_percentage" label="命中率参考" width="120">
-                  <template #default="{ row }">
-                    {{ (row.field_goal_percentage * 100).toFixed(1) }}%
-                  </template>
-                </el-table-column>
-              </el-table>
-            </el-tab-pane>
-            
-            <el-tab-pane label="比赛摘要" name="match_summary">
-              <div class="summary-content">
-                <el-row :gutter="20">
-                  <el-col :span="12">
-                    <el-card>
-                      <template #header>
-                        <div>比赛基本信息</div>
-                      </template>
-                      <div class="summary-item">
-                        <span class="label">比赛时长：</span>
-                        <span class="value">{{ currentAnalysis.duration || '--' }} 分钟</span>
-                      </div>
-                      <div class="summary-item">
-                        <span class="label">视频分辨率：</span>
-                        <span class="value">{{ currentAnalysis.resolution || '--' }}</span>
-                      </div>
-                      <div class="summary-item">
-                        <span class="label">分析完成时间：</span>
-                        <span class="value">{{ formatDateTime(currentAnalysis.completed_at) }}</span>
-                      </div>
-                      <div
-                        v-if="isCurrentFallbackResult() && getCurrentFailureReason()"
-                        class="summary-item source-reason">
-                        <span class="label">回退原因：</span>
-                        <span class="value">{{ getCurrentFailureReason() }}</span>
-                      </div>
-                      <div v-if="getCurrentSamplingFrameInterval()" class="summary-item">
-                        <span class="label">采样间隔：</span>
-                        <span class="value">每 {{ getCurrentSamplingFrameInterval() }} 帧采样一次</span>
-                      </div>
-                      <div v-if="getCurrentSampledFrameCount()" class="summary-item">
-                        <span class="label">实际采样帧数：</span>
-                        <span class="value">{{ getCurrentSampledFrameCount() }} 帧</span>
-                      </div>
-                      <div v-if="getCurrentResultReliabilityDescription()" class="summary-hint-block">
-                        {{ getCurrentResultReliabilityDescription() }}
-                      </div>
-                      <div v-if="getCurrentInterpretationHint()" class="summary-hint-block">
-                        {{ getCurrentInterpretationHint() }}
-                      </div>
-                    </el-card>
-                  </el-col>
-                  <el-col :span="12">
-                    <el-card>
-                      <template #header>
-                        <div>检测统计</div>
-                      </template>
-                      <div class="summary-item">
-                        <span class="label">检测到的球员：</span>
-                        <span class="value">{{ currentAnalysis.detection_results?.player_count || 0 }} 人</span>
-                      </div>
-                      <div class="summary-item">
-                        <span class="label">检测到的动作：</span>
-                        <span class="value">{{ currentAnalysis.detection_results?.action_count || 0 }} 次</span>
-                      </div>
-                      <div class="summary-item">
-                        <span class="label">分析准确率：</span>
-                        <span class="value">{{ (currentAnalysis.detection_results?.accuracy || 0) * 100 }}%</span>
-                      </div>
-                    </el-card>
-                  </el-col>
-                </el-row>
-
-                <div v-if="hasAnalysisSummary()" class="analysis-summary-section">
-                  <el-row :gutter="20">
-                    <el-col :span="12">
-                      <el-card>
-                        <template #header>
-                          <div>分析结论</div>
-                        </template>
-                        <ul class="analysis-summary-list">
-                          <li
-                            v-for="(item, index) in getAnalysisInsights()"
-                            :key="`insight-${index}`">
-                            {{ item }}
-                          </li>
-                        </ul>
-                      </el-card>
-                    </el-col>
-                    <el-col :span="12">
-                      <el-card>
-                        <template #header>
-                          <div>改进建议</div>
-                        </template>
-                        <ul class="analysis-summary-list">
-                          <li
-                            v-for="(item, index) in getAnalysisRecommendations()"
-                            :key="`recommendation-${index}`">
-                            {{ item }}
-                          </li>
-                        </ul>
-                      </el-card>
-                    </el-col>
-                  </el-row>
-                </div>
-
-                <div v-if="hasAnalysisExplanations()" class="analysis-summary-section">
-                  <el-row :gutter="20">
-                    <el-col :span="12" v-if="getTacticExplanationItems().length">
-                      <el-card>
-                        <template #header>
-                          <div>战术判断说明</div>
-                        </template>
-                        <div class="explanation-list">
-                          <div
-                            v-for="(item, index) in getTacticExplanationItems()"
-                            :key="`tactic-reason-${index}`"
-                            class="explanation-item">
-                            <div class="explanation-label">{{ item.label }}</div>
-                            <div class="explanation-text">{{ item.reason }}</div>
-                          </div>
-                        </div>
-                      </el-card>
-                    </el-col>
-                    <el-col :span="12" v-if="getPlayerRoleExplanationItems().length">
-                      <el-card>
-                        <template #header>
-                          <div>球员角色说明</div>
-                        </template>
-                        <div class="explanation-list">
-                          <div
-                            v-for="(item, index) in getPlayerRoleExplanationItems()"
-                            :key="`player-role-reason-${index}`"
-                            class="explanation-item">
-                            <div class="explanation-label">{{ item.label }}</div>
-                            <div class="explanation-text">{{ item.reason }}</div>
-                          </div>
-                        </div>
-                      </el-card>
-                    </el-col>
-                  </el-row>
-                </div>
-
-                <div v-if="hasTeamComparison()" class="analysis-summary-section">
-                  <el-card>
-                    <template #header>
-                      <div>球队对比</div>
-                    </template>
-                    <div class="team-comparison-overview">
-                      <div class="comparison-badge">
-                        {{ getTeamComparisonHeadline() }}
-                      </div>
-                    </div>
-                    <el-row :gutter="16" class="team-comparison-metrics">
-                      <el-col :span="8" v-for="item in getTeamComparisonItems()" :key="item.key">
-                        <div class="comparison-item">
-                          <div class="comparison-label">{{ item.label }}</div>
-                          <div class="comparison-value">{{ item.value }}</div>
-                        </div>
-                      </el-col>
-                    </el-row>
-                    <ul class="analysis-summary-list team-comparison-summary">
-                      <li
-                        v-for="(item, index) in getTeamComparisonSummary()"
-                        :key="`team-comparison-${index}`">
-                        {{ item }}
-                      </li>
-                    </ul>
-                  </el-card>
-                </div>
-
-                <div v-if="hasEventTimeline()" class="analysis-summary-section">
-                  <el-card>
-                    <template #header>
-                      <div class="timeline-header">
-                        <span>事件时间轴</span>
-                        <span class="timeline-header-hint">{{ getTimelineInterpretationHint() }}</span>
-                      </div>
-                    </template>
-                    <div class="event-timeline">
-                      <button
-                        v-for="event in getEventTimeline()"
-                        :key="event.id"
-                        type="button"
-                        class="event-timeline-item"
-                        :disabled="!canSeekToEvent(event)"
-                        :title="getEventSeekHint(event)"
-                        @click="seekToEvent(event)">
-                        <div class="event-timeline-main">
-                          <div class="event-timeline-title">
-                            <el-tag :type="getEventTagType(event.kind)" size="small">
-                              {{ event.kind === 'tactic' ? '战术' : '动作' }}
-                            </el-tag>
-                            <span>{{ event.label }}</span>
-                          </div>
-                          <div class="event-timeline-desc">{{ event.description }}</div>
-                        </div>
-                        <div class="event-timeline-meta">
-                          <div class="event-timeline-time">{{ event.time_label }}</div>
-                          <el-tag
-                            size="small"
-                            effect="plain"
-                            :type="getReliabilityTagType(event.reliability_level)"
-                            class="event-timeline-reliability">
-                            可靠性{{ event.reliability_label || '低' }}
-                          </el-tag>
-                          <div class="event-timeline-seek">
-                            {{ canSeekToEvent(event) ? '跳转回看' : getEventSeekActionText(event) }}
-                          </div>
-                        </div>
-                      </button>
-                    </div>
-                  </el-card>
-                </div>
-              </div>
-            </el-tab-pane>
-            
-            <el-tab-pane label="技术分析" name="technical_analysis">
-              <div class="technical-analysis">
-                <h4>关键表现指标</h4>
-                <el-row :gutter="20">
-                  <el-col :span="8" v-for="metric in keyMetrics" :key="metric.name">
-                    <el-card shadow="hover">
-                      <div class="metric-name">{{ metric.name }}</div>
-                      <div class="metric-value">{{ metric.value }}</div>
-                      <div class="metric-desc">{{ metric.description }}</div>
-                    </el-card>
-                  </el-col>
-                </el-row>
-
-                <div class="action-summary" v-if="getActionSummaryItems().length">
-                  <h4>动作识别摘要</h4>
-                  <el-row :gutter="16">
-                    <el-col :span="6" v-for="item in getActionSummaryItems()" :key="item.key">
-                      <el-card shadow="hover" class="action-card">
-                        <div class="action-name">{{ item.label }}</div>
-                        <div class="action-value">{{ item.value }}</div>
-                      </el-card>
-                    </el-col>
-                  </el-row>
-                </div>
-
-                <div class="action-summary" v-if="getTacticSummaryItems().length">
-                  <h4>战术识别摘要</h4>
-                  <el-row :gutter="16">
-                    <el-col :span="6" v-for="item in getTacticSummaryItems()" :key="item.key">
-                      <el-card shadow="hover" class="action-card">
-                        <div class="action-name">{{ item.label }}</div>
-                        <div class="action-value">{{ item.value }}</div>
-                      </el-card>
-                    </el-col>
-                  </el-row>
-                </div>
-
-                <div class="player-highlights" v-if="getPlayerHighlightItems().length">
-                  <h4>球员亮点</h4>
-                  <el-row :gutter="16">
-                    <el-col :span="6" v-for="item in getPlayerHighlightItems()" :key="item.key">
-                      <el-card shadow="hover" class="highlight-card">
-                        <div class="highlight-label">{{ item.label }}</div>
-                        <div class="highlight-player">{{ item.playerName }}</div>
-                        <div class="highlight-value">{{ item.valueText }}</div>
-                      </el-card>
-                    </el-col>
-                  </el-row>
-
-                  <ul class="analysis-summary-list highlight-summary-list" v-if="getPlayerHighlightSummary().length">
-                    <li
-                      v-for="(item, index) in getPlayerHighlightSummary()"
-                      :key="`highlight-summary-${index}`">
-                      {{ item }}
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            </el-tab-pane>
-          </el-tabs>
         </div>
         
-        <div v-else class="no-results">
+        <div class="no-results" v-if="!currentAnalysis">
           <el-empty description="暂无分析结果"></el-empty>
         </div>
       </div>
@@ -743,9 +498,6 @@ export default {
       currentAnalysis: null,
       pendingSeekTime: null,
       pendingClipSeekTime: null,
-      activeTab: 'player_stats',
-      playerStats: [],
-      keyMetrics: [],
       clipForm: {
         start_time: 0,
         end_time: 15
@@ -880,14 +632,6 @@ export default {
         this.clipForm.start_time = 0
         this.clipForm.end_time = 15
         this.resultsDialogVisible = true
-        
-        // 解析球员统计数据
-        if (this.currentAnalysis.detection_results?.player_stats) {
-          this.playerStats = this.currentAnalysis.detection_results.player_stats
-        }
-        
-        // 生成关键指标
-        this.generateKeyMetrics()
         await this.loadClipAnalysisList()
       } catch (error) {
         console.error('获取分析结果失败:', error)
@@ -1230,6 +974,26 @@ export default {
       ]
     },
     
+    formatDurationSeconds(seconds) {
+      const totalSeconds = Number(seconds || 0)
+      if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return '--'
+
+      const hours = Math.floor(totalSeconds / 3600)
+      const minutes = Math.floor((totalSeconds % 3600) / 60)
+      const remainSeconds = Math.floor(totalSeconds % 60)
+
+      if (hours > 0) return `${hours}小时 ${minutes}分 ${remainSeconds}秒`
+      if (minutes > 0) return `${minutes}分 ${remainSeconds}秒`
+      return `${remainSeconds}秒`
+    },
+
+    getClipAnalysisCount() {
+      if (Number.isFinite(Number(this.currentAnalysis?.clip_analysis_count))) {
+        return Number(this.currentAnalysis.clip_analysis_count)
+      }
+      return this.clipAnalysisList.length
+    },
+
     exportResults() {
       // 这里可以实现导出功能
       this.$message.info('导出功能开发中...')
@@ -1872,6 +1636,50 @@ export default {
       return '持平'
     },
     
+    getCurrentMaterialNotice() {
+      const source = this.getCurrentResultSource()
+      const failureReason = this.getCurrentFailureReason()
+
+      if (source === 'fallback') {
+        return failureReason
+          ? `当前整场分析未稳定完成，页面保留该视频作为素材入口。建议优先选择关键片段进行 AI 辅助复盘。失败原因：${failureReason}`
+          : '当前整场分析未稳定完成，页面保留该视频作为素材入口。建议优先选择关键片段进行 AI 辅助复盘。'
+      }
+
+      if (this.getCurrentSamplingMode()) {
+        return '当前整场视频主要作为素材与片段选择来源使用。若整场回看受限或整场分析信息较弱，建议直接选择 15–60 秒关键片段进行 AI 辅助复盘。'
+      }
+
+      return '当前页面以比赛视频素材和片段分析为主。整场视频用于回看、定位关键时间点和创建片段，不再作为整场 AI 结论展示。'
+    },
+
+    getCurrentMaterialStatusItems() {
+      const items = [
+        {
+          key: 'source',
+          label: '素材类型',
+          value: '比赛视频素材'
+        },
+        {
+          key: 'stage',
+          label: '分析状态',
+          value: this.currentAnalysis?.status_display || this.currentAnalysis?.status || ''
+        },
+        {
+          key: 'playback',
+          label: '回看状态',
+          value: this.canRenderBrowserVideo() ? '支持在线播放' : '暂不支持在线播放'
+        },
+        {
+          key: 'clips',
+          label: '片段分析数量',
+          value: `${this.getClipAnalysisCount()} 个`
+        }
+      ]
+
+      return items.filter(item => item.value)
+    },
+
     formatFileSize(bytes) {
       if (bytes === 0) return '0 B'
       const k = 1024

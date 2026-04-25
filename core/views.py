@@ -840,6 +840,15 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
             
             return success_response({
                 'id': video_analysis.id,
+                'original_filename': video_analysis.original_filename,
+                'file_size': video_analysis.file_size,
+                'duration': video_analysis.duration,
+                'resolution': video_analysis.resolution,
+                'status': video_analysis.status,
+                'status_display': video_analysis.get_status_display(),
+                'created_at': video_analysis.created_at,
+                'completed_at': video_analysis.completed_at,
+                'clip_analysis_count': video_analysis.clip_analyses.count(),
                 'detection_results': video_analysis.detection_results,
                 'video_url': video_url,
                 'video_source': video_source,
