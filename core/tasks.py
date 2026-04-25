@@ -4,9 +4,10 @@
 import os
 import time
 import logging
+from pathlib import Path
 from django.conf import settings
 from django.utils import timezone
-from .models import VideoAnalysis
+from .models import VideoAnalysis, VideoClipAnalysis
 from .cloud_storage import cloud_storage_service
 from .video_analysis.result_formatter import format_analysis_result
 
@@ -86,6 +87,54 @@ def _normalize_video_info(video_info, video_analysis):
         normalized.setdefault('resolution', getattr(video_analysis, 'resolution', '') or '')
 
     return normalized
+
+def _build_clip_analyzer_config(clip_duration, clip_video_info=None):
+    """为短片段生成更密集的分析配置。"""
+    clip_duration = float(clip_duration or 0)
+    frame_interval = 1
+    batch_size = 8
+    sampling_mode = 'clip_dense'
+
+    if clip_duration > 90:
+        frame_interval = 3
+        batch_size = 6
+        sampling_mode = 'clip_medium'
+    elif clip_duration > 45:
+        frame_interval = 2
+        batch_size = 6
+        sampling_mode = 'clip_balanced'
+
+    return {
+        'video_processor': {
+            'frame_interval': frame_interval,
+        },
+        'analysis': {
+            'batch_size': batch_size,
+            'save_results': False,
+            'visualize': False,
+            'save_video': False,
+        },
+        'detector': {
+            'device': 'cpu',
+        },
+        'runtime': {
+            'sampling_mode': sampling_mode,
+            'clip_duration': clip_duration,
+            'mode': 'clip_analysis',
+        },
+    }
+
+
+def _to_media_relative_path(file_path):
+    """将绝对文件路径转换为 FileField 可保存的 MEDIA_ROOT 相对路径。"""
+    if not file_path:
+        return ''
+
+    try:
+        return str(Path(file_path).resolve().relative_to(Path(settings.MEDIA_ROOT).resolve())).replace(os.sep, '/')
+    except Exception:
+        return ''
+
 
 def analyze_video(video_analysis_id):
     """
@@ -520,6 +569,133 @@ def _generate_simulated_result(video_analysis):
         'duration_seconds': 60,
         'players_detected': 10
     }
+
+def analyze_video_clip(clip_analysis_id):
+    """
+    片段分析任务：
+    原视频截片 -> 片段分析 -> 保存结构化结果。
+    """
+    try:
+        clip_analysis = VideoClipAnalysis.objects.select_related(
+            'source_video_analysis',
+            'source_video_analysis__match',
+            'source_video_analysis__match__event',
+        ).get(id=clip_analysis_id)
+        source_video_analysis = clip_analysis.source_video_analysis
+        processing_started_at = timezone.now()
+
+        clip_analysis.status = 'processing'
+        clip_analysis.failure_reason = ''
+        clip_analysis.save(update_fields=['status', 'failure_reason', 'updated_at'])
+
+        if not source_video_analysis.video_file:
+            raise ValueError('source_video_missing')
+
+        from .video_compression import video_compression_service
+        from .video_analysis.analyzer import BasketballAnalyzer
+
+        source_video_path = source_video_analysis.video_file.path
+        clip_result = video_compression_service.extract_clip(
+            source_video_path,
+            clip_analysis.start_time,
+            clip_analysis.end_time,
+        )
+        if not clip_result.get('success'):
+            raise ValueError(clip_result.get('error') or clip_result.get('message') or 'clip_extraction_failed')
+
+        clip_output_path = clip_result.get('output_path') or ''
+        if not clip_output_path:
+            raise ValueError('clip_output_missing')
+
+        clip_relative_path = _to_media_relative_path(clip_output_path)
+        if not clip_relative_path:
+            raise ValueError('clip_output_not_in_media_root')
+
+        clip_analysis.clip_file.name = clip_relative_path
+        clip_analysis.duration = float(clip_result.get('duration') or (clip_analysis.end_time - clip_analysis.start_time))
+        clip_analysis.save(update_fields=['clip_file', 'duration', 'updated_at'])
+
+        clip_video_info = video_compression_service.get_video_info(clip_output_path)
+        analyzer_config = _build_clip_analyzer_config(
+            clip_analysis.duration,
+            clip_video_info=clip_video_info,
+        )
+
+        analyzer = BasketballAnalyzer(config=analyzer_config)
+        analyzer.initialize_components()
+        success = analyzer.analyze_video(clip_output_path)
+        if not success:
+            raise ValueError('clip_analysis_failed')
+
+        results = analyzer.get_analysis_results()
+        analyzer_runtime_metadata = (
+            analyzer.get_runtime_metadata()
+            if hasattr(analyzer, 'get_runtime_metadata')
+            else {}
+        )
+
+        analysis_result = _generate_analysis_result(results, source_video_analysis)
+        if not _is_valid_analysis_result(analysis_result):
+            raise ValueError('clip_analysis_result_invalid')
+
+        completed_at = timezone.now()
+        analysis_result = _attach_result_metadata(
+            analysis_result,
+            source='real',
+            fallback_used=False,
+            completed_at=completed_at,
+            processing_started_at=processing_started_at,
+            stage='completed',
+            pipeline_metadata={
+                'mode': 'clip_analysis',
+                'source_video_analysis_id': source_video_analysis.id,
+                'clip_analysis_id': clip_analysis.id,
+                'clip_start_time': clip_analysis.start_time,
+                'clip_end_time': clip_analysis.end_time,
+                'clip_duration': clip_analysis.duration,
+                'sampling_mode': analyzer_config.get('runtime', {}).get('sampling_mode'),
+                'frame_interval': analyzer_config.get('video_processor', {}).get('frame_interval'),
+                'batch_size': analyzer_config.get('analysis', {}).get('batch_size'),
+            },
+            analyzer_metadata=analyzer_runtime_metadata,
+        )
+
+        clip_analysis.status = 'completed'
+        clip_analysis.completed_at = completed_at
+        clip_analysis.detection_results = analysis_result
+        clip_analysis.analysis_result = analysis_result
+        clip_analysis.failure_reason = ''
+        clip_analysis.save()
+
+        logger.info(
+            "片段分析完成: clip_id=%s, source_video_id=%s, start=%s, end=%s, actions=%s",
+            clip_analysis.id,
+            source_video_analysis.id,
+            clip_analysis.start_time,
+            clip_analysis.end_time,
+            analysis_result.get('action_count', 0),
+        )
+        return True
+    except VideoClipAnalysis.DoesNotExist:
+        logger.error("片段分析记录不存在: %s", clip_analysis_id)
+        return False
+    except Exception as e:
+        logger.error("片段分析失败: clip_id=%s, error=%s", clip_analysis_id, e)
+        try:
+            clip_analysis = VideoClipAnalysis.objects.get(id=clip_analysis_id)
+            clip_analysis.status = 'failed'
+            clip_analysis.failure_reason = str(e)
+            clip_analysis.completed_at = timezone.now()
+            clip_analysis.save(update_fields=['status', 'failure_reason', 'completed_at', 'updated_at'])
+        except Exception:
+            pass
+        return False
+
+
+def process_video_clip_async(clip_analysis_id):
+    """片段分析任务包装函数，当前先同步执行。"""
+    return analyze_video_clip(clip_analysis_id)
+
 
 def process_video_async(video_analysis_id):
     """

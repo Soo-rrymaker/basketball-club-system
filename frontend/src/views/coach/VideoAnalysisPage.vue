@@ -249,6 +249,154 @@
             </el-card>
           </div>
 
+          <div class="clip-analysis-section">
+            <el-card>
+              <template #header>
+                <div class="clip-analysis-header">
+                  <span>片段分析</span>
+                  <span class="clip-analysis-hint">
+                    整场视频更适合作为素材使用，建议选择 15–60 秒关键片段进行 AI 分析。
+                  </span>
+                </div>
+              </template>
+
+              <div class="clip-analysis-form">
+                <el-row :gutter="12">
+                  <el-col :span="6">
+                    <el-input-number v-model="clipForm.start_time" :min="0" :step="1" label="开始秒数" style="width: 100%" />
+                  </el-col>
+                  <el-col :span="6">
+                    <el-input-number v-model="clipForm.end_time" :min="0" :step="1" label="结束秒数" style="width: 100%" />
+                  </el-col>
+                  <el-col :span="4">
+                    <div class="clip-duration-display">
+                      片段时长：{{ Math.max(0, Number(clipForm.end_time || 0) - Number(clipForm.start_time || 0)) }} 秒
+                    </div>
+                  </el-col>
+                  <el-col :span="8" class="clip-form-actions">
+                    <el-button size="small" @click="setCurrentTimeAsClipStart">当前时间设为开始</el-button>
+                    <el-button size="small" @click="setCurrentTimeAsClipEnd">当前时间设为结束</el-button>
+                    <el-button type="primary" :loading="clipSubmitting" @click="analyzeCurrentClip">分析该片段</el-button>
+                  </el-col>
+                </el-row>
+                <div v-if="getCurrentPlaybackMessage() && !canRenderBrowserVideo()" class="clip-analysis-notice">
+                  整场视频较大或格式复杂，建议直接输入片段时间进行分析。
+                </div>
+              </div>
+
+              <div class="clip-analysis-list" v-loading="clipAnalysisLoading">
+                <div v-if="!clipAnalysisList.length" class="clip-analysis-empty">
+                  暂无片段分析记录
+                </div>
+                <div v-else class="clip-analysis-items">
+                  <button
+                    v-for="clip in clipAnalysisList"
+                    :key="clip.id"
+                    type="button"
+                    class="clip-analysis-item"
+                    @click="viewClipAnalysisDetail(clip.id)">
+                    <div class="clip-analysis-item-title">
+                      片段 {{ clip.start_time }}s - {{ clip.end_time }}s
+                    </div>
+                    <div class="clip-analysis-item-meta">
+                      <el-tag size="small" :type="getClipStatusTagType(clip.status)">{{ clip.status_display || clip.status }}</el-tag>
+                      <span>{{ clip.duration }} 秒</span>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="selectedClipAnalysis" class="clip-analysis-detail">
+                <el-divider>片段结果</el-divider>
+                <div class="clip-analysis-detail-header">
+                  <div>
+                    <strong>{{ selectedClipAnalysis.start_time }}s - {{ selectedClipAnalysis.end_time }}s</strong>
+                    <span class="clip-detail-subtext">（{{ selectedClipAnalysis.duration }} 秒）</span>
+                  </div>
+                  <el-tag :type="getClipStatusTagType(selectedClipAnalysis.status)">
+                    {{ selectedClipAnalysis.status_display || selectedClipAnalysis.status }}
+                  </el-tag>
+                </div>
+
+                <div v-if="selectedClipAnalysis.failure_reason" class="clip-analysis-error">
+                  {{ selectedClipAnalysis.failure_reason }}
+                </div>
+
+                <video
+                  v-if="canRenderClipVideo()"
+                  ref="clipVideo"
+                  class="analysis-video-player"
+                  controls
+                  preload="metadata"
+                  :src="getSelectedClipVideoUrl()"
+                  @loadedmetadata="handleClipVideoMetadataLoaded">
+                </video>
+                <div v-else class="video-empty-state">
+                  <div class="video-empty-title">当前片段暂不可播放</div>
+                  <div>{{ getSelectedClipPlaybackHint() }}</div>
+                </div>
+
+                <div v-if="selectedClipAnalysis.detection_results" class="clip-analysis-result-summary">
+                  <el-row :gutter="12">
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">动作数：</span>
+                          <span class="value">{{ selectedClipAnalysis.detection_results.action_count || 0 }}</span>
+                        </div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">球员数：</span>
+                          <span class="value">{{ selectedClipAnalysis.detection_results.player_count || 0 }}</span>
+                        </div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">结果说明：</span>
+                          <span class="value">短片段分析结果仅代表该片段</span>
+                        </div>
+                      </el-card>
+                    </el-col>
+                  </el-row>
+
+                  <div v-if="getSelectedClipEventTimeline().length" class="clip-timeline-section">
+                    <div class="analysis-section-title">片段事件时间轴</div>
+                    <div class="event-timeline-list">
+                      <button
+                        v-for="event in getSelectedClipEventTimeline()"
+                        :key="`clip-${event.kind}-${event.event_type}-${event.time_label}`"
+                        type="button"
+                        class="event-timeline-item"
+                        :disabled="!canSeekToClipEvent(event)"
+                        @click="seekToClipEvent(event)">
+                        <div class="event-timeline-main">
+                          <div class="event-timeline-title">
+                            <el-tag :type="getEventTagType(event.kind)" size="small">
+                              {{ event.kind === 'tactic' ? '战术' : '动作' }}
+                            </el-tag>
+                            <span>{{ event.label }}</span>
+                          </div>
+                          <div class="event-timeline-desc">{{ event.description }}</div>
+                        </div>
+                        <div class="event-timeline-meta">
+                          <div class="event-timeline-time">{{ event.time_label }}</div>
+                          <div class="event-timeline-seek">
+                            {{ canSeekToClipEvent(event) ? '跳转回看' : '无法回看' }}
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </el-card>
+          </div>
+
           <el-tabs v-model="activeTab">
             <el-tab-pane label="球员统计" name="player_stats">
               <div class="player-stats-hint">
@@ -566,6 +714,9 @@ import {
   retryVideoAnalysis, 
   getVideoAnalysisResults,
   getVideoAnalysisStatus,
+  analyzeVideoClip,
+  getVideoClipAnalyses,
+  getVideoClipAnalysisDetail,
   initChunkedUpload,
   uploadChunk,
   completeChunkedUpload,
@@ -591,9 +742,18 @@ export default {
       resultsDialogVisible: false,
       currentAnalysis: null,
       pendingSeekTime: null,
+      pendingClipSeekTime: null,
       activeTab: 'player_stats',
       playerStats: [],
       keyMetrics: [],
+      clipForm: {
+        start_time: 0,
+        end_time: 15
+      },
+      clipAnalysisList: [],
+      clipAnalysisLoading: false,
+      clipSubmitting: false,
+      selectedClipAnalysis: null,
       // 分片上传相关状态
       chunkedUpload: {
         isUploading: false,
@@ -712,6 +872,11 @@ export default {
         // request拦截器已经处理了响应，直接使用response
         this.currentAnalysis = response
         this.pendingSeekTime = null
+        this.pendingClipSeekTime = null
+        this.selectedClipAnalysis = null
+        this.clipAnalysisList = []
+        this.clipForm.start_time = 0
+        this.clipForm.end_time = 15
         this.resultsDialogVisible = true
         
         // 解析球员统计数据
@@ -721,10 +886,75 @@ export default {
         
         // 生成关键指标
         this.generateKeyMetrics()
+        await this.loadClipAnalysisList()
       } catch (error) {
         console.error('获取分析结果失败:', error)
         this.$message.error('获取分析结果失败')
       }
+    },
+    async loadClipAnalysisList() {
+      if (!this.currentAnalysis?.id) return
+      this.clipAnalysisLoading = true
+      try {
+        const response = await getVideoClipAnalyses(this.currentAnalysis.id)
+        this.clipAnalysisList = Array.isArray(response) ? response : (response.results || [])
+      } catch (error) {
+        console.error('??????????:', error)
+        this.$message.error('??????????')
+      } finally {
+        this.clipAnalysisLoading = false
+      }
+    },
+
+    async analyzeCurrentClip() {
+      if (!this.currentAnalysis?.id) return
+      this.clipSubmitting = true
+      try {
+        const response = await analyzeVideoClip(this.currentAnalysis.id, {
+          start_time: Number(this.clipForm.start_time),
+          end_time: Number(this.clipForm.end_time)
+        })
+        this.$message.success(response.message || '?????????')
+        await this.loadClipAnalysisList()
+        if (response.clip_analysis_id) {
+          await this.viewClipAnalysisDetail(response.clip_analysis_id)
+        }
+      } catch (error) {
+        console.error('????????:', error)
+        this.$message.error(error.message || '????????')
+      } finally {
+        this.clipSubmitting = false
+      }
+    },
+
+    async viewClipAnalysisDetail(clipId) {
+      if (!this.currentAnalysis?.id || !clipId) return
+      try {
+        const response = await getVideoClipAnalysisDetail(this.currentAnalysis.id, clipId)
+        this.selectedClipAnalysis = response
+        this.pendingClipSeekTime = null
+      } catch (error) {
+        console.error('??????????:', error)
+        this.$message.error('??????????')
+      }
+    },
+
+    setCurrentTimeAsClipStart() {
+      const video = this.$refs.analysisVideo
+      if (!video) {
+        this.$message.warning('褰撳墠娌℃湁鍙敤鐨勬暣鍦鸿棰戞挱鏀惧櫒')
+        return
+      }
+      this.clipForm.start_time = Math.floor(video.currentTime || 0)
+    },
+
+    setCurrentTimeAsClipEnd() {
+      const video = this.$refs.analysisVideo
+      if (!video) {
+        this.$message.warning('褰撳墠娌℃湁鍙敤鐨勬暣鍦鸿棰戞挱鏀惧櫒')
+        return
+      }
+      this.clipForm.end_time = Math.floor(video.currentTime || 0)
     },
     
     async retryAnalysis(row) {
@@ -1114,6 +1344,34 @@ export default {
       window.open(originalUrl, '_blank')
     },
 
+    getSelectedClipVideoUrl() {
+      const rawUrl = this.selectedClipAnalysis?.clip_video_url || this.selectedClipAnalysis?.clip_file || ''
+      return this.normalizeMediaUrl(rawUrl)
+    },
+
+    canRenderClipVideo() {
+      const url = this.getSelectedClipVideoUrl()
+      return Boolean(url && ['mp4', 'webm', 'ogg'].some(ext => url.toLowerCase().includes(`.${ext}`)))
+    },
+
+    getSelectedClipPlaybackHint() {
+      if (this.selectedClipAnalysis?.failure_reason) {
+        return this.selectedClipAnalysis.failure_reason
+      }
+      return '当前片段视频不可播放，请检查片段生成状态'
+    },
+
+    getSelectedClipEventTimeline() {
+      return this.selectedClipAnalysis?.detection_results?.event_timeline || []
+    },
+
+    getClipStatusTagType(status) {
+      if (status === 'completed') return 'success'
+      if (status === 'processing') return 'warning'
+      if (status === 'failed') return 'danger'
+      return 'info'
+    },
+
     getActionEvents() {
       return this.currentAnalysis?.detection_results?.action_events || []
     },
@@ -1224,6 +1482,35 @@ export default {
 
       video.currentTime = Math.max(0, Math.min(this.pendingSeekTime, video.duration || this.pendingSeekTime))
       this.pendingSeekTime = null
+    },
+
+    canSeekToClipEvent(event) {
+      const seekSeconds = this.getEventSeekSeconds(event)
+      return this.canRenderClipVideo() && Number.isFinite(seekSeconds) && seekSeconds >= 0
+    },
+
+    seekToClipEvent(event) {
+      if (!this.canSeekToClipEvent(event)) return
+      const seekSeconds = this.getEventSeekSeconds(event)
+      const video = this.$refs.clipVideo
+      if (!video) return
+
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        video.currentTime = Math.max(0, Math.min(seekSeconds, video.duration))
+        video.play().catch(() => {})
+        return
+      }
+
+      this.pendingClipSeekTime = seekSeconds
+    },
+
+    handleClipVideoMetadataLoaded() {
+      if (this.pendingClipSeekTime === null) return
+      const video = this.$refs.clipVideo
+      if (!video) return
+
+      video.currentTime = Math.max(0, Math.min(this.pendingClipSeekTime, video.duration || this.pendingClipSeekTime))
+      this.pendingClipSeekTime = null
     },
 
     getResultSourceLabel(source) {
@@ -1730,6 +2017,122 @@ export default {
 
 .analysis-video-section {
   margin-bottom: 20px;
+}
+
+.clip-analysis-section {
+  margin-bottom: 20px;
+}
+
+.clip-analysis-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.clip-analysis-hint {
+  font-size: 12px;
+  color: #909399;
+}
+
+.clip-analysis-form {
+  margin-bottom: 16px;
+}
+
+.clip-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.clip-duration-display {
+  line-height: 32px;
+  color: #606266;
+  font-size: 13px;
+}
+
+.clip-analysis-notice {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #fdf6ec;
+  color: #8a5a00;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.clip-analysis-list {
+  margin-top: 12px;
+}
+
+.clip-analysis-empty {
+  color: #909399;
+  font-size: 13px;
+}
+
+.clip-analysis-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.clip-analysis-item {
+  text-align: left;
+  border: 1px solid #ebeef5;
+  background: #fff;
+  border-radius: 10px;
+  padding: 12px;
+  cursor: pointer;
+}
+
+.clip-analysis-item-title {
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 8px;
+}
+
+.clip-analysis-item-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: #909399;
+}
+
+.clip-analysis-detail {
+  margin-top: 20px;
+}
+
+.clip-analysis-detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.clip-detail-subtext {
+  margin-left: 8px;
+  color: #909399;
+  font-size: 12px;
+}
+
+.clip-analysis-error {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: #fef0f0;
+  color: #c45656;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.clip-analysis-result-summary {
+  margin-top: 16px;
+}
+
+.clip-timeline-section {
+  margin-top: 16px;
 }
 
 .video-section-header {

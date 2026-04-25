@@ -385,6 +385,81 @@ class VideoAnalysisStatusSerializer(serializers.Serializer):
 
 # ==================== 分片上传序列化器 ====================
 
+class VideoClipAnalysisCreateSerializer(serializers.Serializer):
+    """片段分析创建请求"""
+    start_time = serializers.FloatField(required=True)
+    end_time = serializers.FloatField(required=True)
+
+    def validate(self, attrs):
+        start_time = float(attrs.get('start_time', 0))
+        end_time = float(attrs.get('end_time', 0))
+        duration = end_time - start_time
+
+        if start_time < 0:
+            raise serializers.ValidationError({'start_time': '开始时间不能小于 0 秒'})
+        if end_time <= start_time:
+            raise serializers.ValidationError({'end_time': '结束时间必须大于开始时间'})
+        if duration < 5:
+            raise serializers.ValidationError({'duration': '片段时长不能少于 5 秒'})
+        if duration > 120:
+            raise serializers.ValidationError({'duration': '片段时长不能超过 120 秒'})
+
+        attrs['duration'] = duration
+        return attrs
+
+
+class VideoClipAnalysisSerializer(serializers.ModelSerializer):
+    """片段分析响应"""
+    clip_video_url = serializers.SerializerMethodField()
+    is_browser_playable = serializers.SerializerMethodField()
+    match_info = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = VideoClipAnalysis
+        fields = [
+            'id',
+            'source_video_analysis',
+            'start_time',
+            'end_time',
+            'duration',
+            'clip_file',
+            'clip_video_url',
+            'status',
+            'status_display',
+            'is_browser_playable',
+            'detection_results',
+            'analysis_result',
+            'failure_reason',
+            'created_at',
+            'updated_at',
+            'completed_at',
+            'match_info',
+        ]
+
+    def get_clip_video_url(self, obj):
+        try:
+            return obj.clip_file.url if obj.clip_file else ''
+        except Exception:
+            return ''
+
+    def get_is_browser_playable(self, obj):
+        clip_url = self.get_clip_video_url(obj)
+        if not clip_url:
+            return False
+        return clip_url.lower().endswith(('.mp4', '.webm', '.ogg'))
+
+    def get_match_info(self, obj):
+        source = obj.source_video_analysis
+        return {
+            'event_name': source.match.event.name,
+            'team_a': source.match.team_a,
+            'team_b': source.match.team_b,
+            'match_time': source.match.match_time,
+            'venue': source.match.venue,
+        }
+
+
 class ChunkedUploadInitSerializer(serializers.Serializer):
     """分片上传初始化序列化器"""
     filename = serializers.CharField(required=True)

@@ -14,7 +14,7 @@ from django.contrib.auth.models import User
 from django.db.models import Sum, Count, Avg
 from .models import *
 from .serializers import *
-from .tasks import process_video_async
+from .tasks import process_video_async, process_video_clip_async
 
 # ==================== 统一响应函数 ====================
 def success_response(data=None, message='success'):
@@ -777,6 +777,82 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
         except VideoAnalysis.DoesNotExist:
             return error_response('视频分析记录不存在', 404)
     
+    @action(detail=True, methods=['post'])
+    def analyze_clip(self, request, pk=None):
+        """创建片段分析任务"""
+        try:
+            video_analysis = self.get_object()
+            if not self._check_permission(video_analysis, request.user):
+                return error_response('没有权限分析该视频片段', 403)
+
+            if not video_analysis.video_file:
+                return error_response('原始整场视频不存在，无法创建片段分析', 400)
+
+            serializer = VideoClipAnalysisCreateSerializer(data=request.data)
+            if not serializer.is_valid():
+                return error_response(serializer.errors, 400)
+
+            validated = serializer.validated_data
+            start_time = validated['start_time']
+            end_time = validated['end_time']
+            duration = validated['duration']
+
+            source_duration = float(video_analysis.duration or 0)
+            if source_duration and end_time > source_duration:
+                return error_response(f'片段结束时间不能超过原视频时长 {source_duration:.1f} 秒', 400)
+
+            clip_analysis = VideoClipAnalysis.objects.create(
+                source_video_analysis=video_analysis,
+                start_time=start_time,
+                end_time=end_time,
+                duration=duration,
+                status='pending',
+                created_by=request.user,
+            )
+
+            process_video_clip_async(clip_analysis.id)
+            clip_analysis.refresh_from_db()
+
+            return success_response({
+                'clip_analysis_id': clip_analysis.id,
+                'status': clip_analysis.status,
+                'message': '片段分析任务已启动',
+            })
+        except VideoAnalysis.DoesNotExist:
+            return error_response('视频分析记录不存在', 404)
+        except Exception as e:
+            return error_response(f'创建片段分析失败: {str(e)}', 500)
+
+    @action(detail=True, methods=['get'])
+    def clip_analyses(self, request, pk=None):
+        """获取整场视频下的片段分析列表"""
+        try:
+            video_analysis = self.get_object()
+            if not self._check_permission(video_analysis, request.user):
+                return error_response('没有权限查看该视频片段分析列表', 403)
+
+            clip_qs = video_analysis.clip_analyses.all().order_by('-created_at')
+            serializer = VideoClipAnalysisSerializer(clip_qs, many=True)
+            return success_response(serializer.data)
+        except VideoAnalysis.DoesNotExist:
+            return error_response('视频分析记录不存在', 404)
+
+    @action(detail=True, methods=['get'], url_path=r'clip_analyses/(?P<clip_id>[^/.]+)')
+    def clip_analysis_detail(self, request, pk=None, clip_id=None):
+        """获取指定片段分析结果"""
+        try:
+            video_analysis = self.get_object()
+            if not self._check_permission(video_analysis, request.user):
+                return error_response('没有权限查看该片段分析结果', 403)
+
+            clip_analysis = video_analysis.clip_analyses.get(id=clip_id)
+            serializer = VideoClipAnalysisSerializer(clip_analysis)
+            return success_response(serializer.data)
+        except VideoAnalysis.DoesNotExist:
+            return error_response('视频分析记录不存在', 404)
+        except VideoClipAnalysis.DoesNotExist:
+            return error_response('片段分析记录不存在', 404)
+
     def _check_permission(self, video_analysis, user):
         """检查用户是否有权限访问视频分析记录"""
         # 管理员有所有权限

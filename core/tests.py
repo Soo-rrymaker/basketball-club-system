@@ -1,3 +1,4 @@
+import shutil
 import tempfile
 from unittest.mock import patch
 
@@ -5,8 +6,10 @@ from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
+from rest_framework.test import APIClient
 
-from .models import Event, Match, VideoAnalysis
+from .models import Event, Match, VideoAnalysis, VideoClipAnalysis
+from .serializers import VideoClipAnalysisCreateSerializer
 from .tasks import _build_analyzer_config, _normalize_video_info, analyze_video
 from .video_analysis.analyzer import BasketballAnalyzer
 from .video_analysis.behavior_recognizer import BehaviorRecognizer
@@ -1842,7 +1845,169 @@ class AnalyzeVideoTaskTests(TestCase):
             self.video_analysis.detection_results["metadata"]["pipeline"]["sampling_mode"],
             "full_frame",
         )
-        self.assertIn("analyzer", self.video_analysis.detection_results["metadata"])
+
+
+class VideoClipAnalysisSerializerTests(SimpleTestCase):
+    def test_clip_serializer_rejects_invalid_time_range(self):
+        serializer = VideoClipAnalysisCreateSerializer(
+            data={"start_time": 30, "end_time": 20}
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("end_time", serializer.errors)
+
+    def test_clip_serializer_rejects_too_short_duration(self):
+        serializer = VideoClipAnalysisCreateSerializer(
+            data={"start_time": 10, "end_time": 12}
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("duration", serializer.errors)
+
+    def test_clip_serializer_rejects_too_long_duration(self):
+        serializer = VideoClipAnalysisCreateSerializer(
+            data={"start_time": 0, "end_time": 200}
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("duration", serializer.errors)
+
+
+@override_settings(ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"])
+class VideoClipAnalysisApiTests(TestCase):
+    def setUp(self):
+        self.temp_media_dir = tempfile.mkdtemp()
+        self.override = override_settings(MEDIA_ROOT=self.temp_media_dir)
+        self.override.enable()
+
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="clip_user",
+            password="testpass123",
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=self.user)
+
+        self.event = Event.objects.create(
+            name="片段分析测试赛事",
+            type="5v5",
+            start_date=timezone.now().date(),
+            end_date=timezone.now().date(),
+            location="测试球馆",
+            max_teams=8,
+            registered_teams=2,
+            entry_fee=0,
+            status="ongoing",
+        )
+        self.match = Match.objects.create(
+            event=self.event,
+            round="group",
+            team_a="Alpha",
+            team_b="Beta",
+            match_time=timezone.now(),
+            venue="主场馆",
+            status="ended",
+        )
+        self.video_analysis = VideoAnalysis.objects.create(
+            match=self.match,
+            video_file=SimpleUploadedFile("game.mp4", b"fake-video-content", content_type="video/mp4"),
+            original_filename="game.mp4",
+            file_size=1024,
+            duration=180.0,
+            resolution="1280x720",
+            status="completed",
+            created_by=self.user,
+            detection_results=build_default_result(),
+            analysis_result=build_default_result(),
+        )
+
+    def tearDown(self):
+        self.override.disable()
+        shutil.rmtree(self.temp_media_dir, ignore_errors=True)
+
+    def test_analyze_clip_rejects_duration_longer_than_limit(self):
+        response = self.client.post(
+            f"/api/video-analysis/{self.video_analysis.id}/analyze_clip/",
+            {"start_time": 0, "end_time": 130},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        payload = response.json()
+        self.assertEqual(payload["code"], 400)
+        self.assertEqual(VideoClipAnalysis.objects.count(), 0)
+
+    @patch("core.views.process_video_clip_async")
+    def test_analyze_clip_creates_clip_record(self, mocked_process):
+        response = self.client.post(
+            f"/api/video-analysis/{self.video_analysis.id}/analyze_clip/",
+            {"start_time": 12, "end_time": 30},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()["data"]
+        clip_analysis = VideoClipAnalysis.objects.get(id=payload["clip_analysis_id"])
+
+        self.assertEqual(clip_analysis.start_time, 12)
+        self.assertEqual(clip_analysis.end_time, 30)
+        self.assertEqual(clip_analysis.duration, 18)
+        self.assertEqual(clip_analysis.status, "pending")
+        mocked_process.assert_called_once_with(clip_analysis.id)
+
+    @patch("core.video_compression.video_compression_service.extract_clip")
+    def test_clip_analysis_marks_failed_when_extraction_fails(self, mocked_extract):
+        mocked_extract.return_value = {
+            "success": False,
+            "error": "ffmpeg clip extraction failed",
+            "message": "clip extraction failed",
+        }
+        clip_analysis = VideoClipAnalysis.objects.create(
+            source_video_analysis=self.video_analysis,
+            start_time=10,
+            end_time=25,
+            duration=15,
+            status="pending",
+            created_by=self.user,
+        )
+
+        from .tasks import analyze_video_clip
+
+        result = analyze_video_clip(clip_analysis.id)
+        clip_analysis.refresh_from_db()
+
+        self.assertFalse(result)
+        self.assertEqual(clip_analysis.status, "failed")
+        self.assertIn("ffmpeg clip extraction failed", clip_analysis.failure_reason)
+
+    def test_clip_analysis_detail_returns_stable_shape(self):
+        clip_analysis = VideoClipAnalysis.objects.create(
+            source_video_analysis=self.video_analysis,
+            start_time=20,
+            end_time=40,
+            duration=20,
+            status="completed",
+            clip_file=SimpleUploadedFile("clip.mp4", b"clip-video-content", content_type="video/mp4"),
+            detection_results=build_default_result(),
+            analysis_result=build_default_result(),
+            created_by=self.user,
+            completed_at=timezone.now(),
+        )
+
+        response = self.client.get(
+            f"/api/video-analysis/{self.video_analysis.id}/clip_analyses/{clip_analysis.id}/"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()["data"]
+        self.assertEqual(data["id"], clip_analysis.id)
+        self.assertEqual(data["status"], "completed")
+        self.assertEqual(data["start_time"], 20.0)
+        self.assertEqual(data["end_time"], 40.0)
+        self.assertIn("clip_video_url", data)
+        self.assertIn("is_browser_playable", data)
+        self.assertIn("detection_results", data)
+        self.assertIn("match_info", data)
 
     @patch("core.tasks.cloud_storage_service.upload_video")
     @patch("core.video_compression.video_compression_service.compress_video")

@@ -109,6 +109,9 @@ export const deleteVideoAnalysis = (id) => request.delete(`/video-analysis/${id}
 export const retryVideoAnalysis = (id) => request.post(`/video-analysis/${id}/retry/`)
 export const getVideoAnalysisStatus = (id) => request.get(`/video-analysis/${id}/status/`)
 export const getVideoAnalysisResults = (id) => request.get(`/video-analysis/${id}/results/`)
+export const analyzeVideoClip = (id, data) => request.post(`/video-analysis/${id}/analyze_clip/`, data)
+export const getVideoClipAnalyses = (id) => request.get(`/video-analysis/${id}/clip_analyses/`)
+export const getVideoClipAnalysisDetail = (id, clipId) => request.get(`/video-analysis/${id}/clip_analyses/${clipId}/`)
 
 // 教练端API
 export const getCoachVideoAnalyses = (params) => request.get('/coach/video-analysis/', { params })
