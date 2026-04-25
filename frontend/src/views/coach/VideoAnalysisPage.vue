@@ -507,7 +507,7 @@ export default {
       clipSubmitting: false,
       selectedClipAnalysis: null,
       clipPollingTimer: null,
-      // 鍒嗙墖涓婁紶鐩稿叧鐘舵€?
+      // 分片上传状态
       chunkedUpload: {
         isUploading: false,
         progress: 0,
@@ -519,7 +519,7 @@ export default {
         uploadSpeed: 0,
         estimatedTime: 0
       },
-      // 鍒嗘瀽杩涘害杞鐩稿叧
+      // 分析进度轮询相关
       pollingIntervals: {}
     }
   },
@@ -553,7 +553,7 @@ export default {
     async loadMatches() {
       try {
         const response = await getMatches({ page_size: 100 })
-        // request鎷︽埅鍣ㄥ凡缁忓鐞嗕簡鍝嶅簲锛岀洿鎺ヤ娇鐢╮esponse
+        // request 拦截器已处理响应，这里直接使用 response
         this.matches = response.results || response
       } catch (error) {
         console.error('加载比赛列表失败:', error)
@@ -565,10 +565,10 @@ export default {
       this.loading = true
       try {
         const response = await getCoachVideoAnalyses()
-        // request鎷︽埅鍣ㄥ凡缁忓鐞嗕簡鍝嶅簲锛岀洿鎺ヤ娇鐢╮esponse
+        // request 拦截器已处理响应，这里直接使用 response
         this.analysisList = response.results || response
         
-        // 涓烘鍦ㄥ鐞嗙殑鍒嗘瀽浠诲姟鍚姩杞
+        // 为正在处理的分析任务启动轮询
         this.analysisList.forEach(item => {
           if (item.status === 'processing') {
             this.startPolling(item.id)
@@ -591,17 +591,17 @@ export default {
         return false
       }
       
-      // 濡傛灉鏂囦欢澶т簬500MB锛屼娇鐢ㄥ垎鐗囦笂浼?
+      // 如果文件大于 500MB，则使用分片上传
       if (!isLt500M) {
-        // 妫€鏌ユ槸鍚﹂€夋嫨浜嗘瘮璧?
+        // 检查是否已经选择比赛
         if (!this.uploadForm.match_id) {
           this.$message.error('请先选择比赛')
           return false
         }
         
-        // 浣跨敤鍒嗙墖涓婁紶
+        // 使用分片上传
         this.handleChunkedUpload(file)
-        return false // 闃绘榛樿涓婁紶
+        return false // 阻止默认上传
       }
       
       return true
@@ -611,8 +611,8 @@ export default {
       if (response.code === 200) {
         this.$message.success('视频上传成功，分析任务已启动')
         this.loadAnalysisList()
-      } else {
-        this.$message.error(response.message || '涓婁紶澶辫触')
+        } else {
+        this.$message.error(response.message || '上传失败')
       }
     },
     
@@ -764,14 +764,14 @@ export default {
     async checkStatus(row) {
       try {
         const response = await getVideoAnalysisStatus(row.id)
-        // 鏇存柊杩涘害淇℃伅
+        // 更新进度信息
         const index = this.analysisList.findIndex(item => item.id === row.id)
         if (index !== -1) {
           this.$set(this.analysisList[index], 'progress', response.progress || 0)
           this.$set(this.analysisList[index], 'status', response.status)
           this.$set(this.analysisList[index], 'status_display', response.status_display)
           
-          // 濡傛灉鐘舵€佸彉涓篶ompleted锛屽仠姝㈣疆璇?
+          // 如果状态变为 completed 或 failed，则停止轮询
           if (response.status === 'completed' || response.status === 'failed') {
             this.stopPolling(row.id)
           }
@@ -784,12 +784,12 @@ export default {
       }
     },
     
-    // 寮€濮嬭疆璇㈠垎鏋愮姸鎬?
+    // 开始轮询分析状态
     startPolling(analysisId) {
-      // 濡傛灉宸茬粡鍦ㄨ疆璇紝鍏堝仠姝?
+      // 如果已经在轮询，先停止
       this.stopPolling(analysisId)
       
-      // 寮€濮嬫柊鐨勮疆璇?
+      // 开始新的轮询
       const intervalId = setInterval(async () => {
         try {
           const response = await getVideoAnalysisStatus(analysisId)
@@ -799,21 +799,21 @@ export default {
             this.$set(this.analysisList[index], 'status', response.status)
             this.$set(this.analysisList[index], 'status_display', response.status_display)
             
-            // 濡傛灉鐘舵€佸彉涓篶ompleted鎴杅ailed锛屽仠姝㈣疆璇?
+            // 如果状态变为 completed 或 failed，则停止轮询
             if (response.status === 'completed' || response.status === 'failed') {
               this.stopPolling(analysisId)
             }
           }
         } catch (error) {
-          console.error(`杞鍒嗘瀽鐘舵€佸け璐?(ID: ${analysisId}):`, error)
+          console.error(`轮询分析状态失败 (ID: ${analysisId}):`, error)
           this.stopPolling(analysisId)
         }
-      }, 5000) // 姣?绉掕疆璇竴娆?
+      }, 5000) // 每 5 秒轮询一次
       
       this.pollingIntervals[analysisId] = intervalId
     },
     
-    // 鍋滄杞
+    // 停止轮询
     stopPolling(analysisId) {
       if (this.pollingIntervals[analysisId]) {
         clearInterval(this.pollingIntervals[analysisId])
@@ -821,7 +821,7 @@ export default {
       }
     },
     
-    // 娓呯悊鎵€鏈夎疆璇?
+    // 清理所有轮询
     cleanupPolling() {
       Object.keys(this.pollingIntervals).forEach(analysisId => {
         clearInterval(this.pollingIntervals[analysisId])
@@ -829,7 +829,7 @@ export default {
       this.pollingIntervals = {}
     },
     
-    // 鍒嗙墖涓婁紶鐩稿叧鏂规硶
+    // 分片上传相关方法
     async handleChunkedUpload(file) {
       if (!this.uploadForm.match_id) {
           this.$message.error('请先选择比赛')
@@ -840,7 +840,7 @@ export default {
       const totalChunks = Math.ceil(file.size / CHUNK_SIZE)
       
       try {
-        // 鍒濆鍖栦笂浼?
+        // 初始化上传
         this.chunkedUpload.isUploading = true
         this.chunkedUpload.fileName = file.name
         this.chunkedUpload.fileSize = file.size
@@ -860,7 +860,7 @@ export default {
         const uploadId = initResponse.upload_id
         this.chunkedUpload.uploadId = uploadId
         
-        // 涓婁紶鎵€鏈夊垎鐗?
+        // 上传所有分片
         for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
           const start = chunkIndex * CHUNK_SIZE
           const end = Math.min(start + CHUNK_SIZE, file.size)
@@ -947,7 +947,7 @@ export default {
     },
 
     exportResults() {
-      // 杩欓噷鍙互瀹炵幇瀵煎嚭鍔熻兘
+      // 这里可以实现导出功能
       this.$message.info('导出功能开发中...')
     },
     
@@ -1239,6 +1239,12 @@ export default {
       return '未知来源'
     },
 
+    getResultSourceTagType(source) {
+      if (source === 'real') return 'success'
+      if (source === 'fallback') return 'warning'
+      return 'info'
+    },
+
     getResultSourceSubtext(record) {
       const source = this.getAnalysisResultSource(record)
       const samplingMode = this.getAnalysisPipelineMetadata(record).sampling_mode || ''
@@ -1330,18 +1336,18 @@ export default {
     },
     
     formatProgressText(percentage) {
-      return `涓婁紶杩涘害: ${percentage}%`
+      return `上传进度: ${percentage}%`
     },
     
-    // 鑾峰彇杩涘害鏉＄姸鎬?
+    // 获取进度条状态
     getProgressStatus(progress) {
       if (progress >= 100) return 'success'
       if (progress >= 70) return 'warning'
       if (progress >= 30) return ''
       return 'exception'
     },
-    
-    // 鏍煎紡鍖栬繘搴︽樉绀?
+
+    // 格式化进度显示
     formatProgress(progress) {
       if (progress === undefined || progress === null) return '0%'
       return `${Math.round(progress)}%`
@@ -1363,12 +1369,15 @@ export default {
   margin: 0;
   font-size: 24px;
   color: #303133;
+  line-height: 1.3;
+  word-break: keep-all;
 }
 
 .subtitle {
   margin: 10px 0 0;
   color: #909399;
   font-size: 14px;
+  line-height: 1.6;
 }
 
 .content-container {
@@ -1965,6 +1974,33 @@ export default {
 }
 
 @media (max-width: 768px) {
+  .video-analysis-page {
+    padding: 14px;
+  }
+
+  .page-header {
+    margin-bottom: 20px;
+  }
+
+  .page-header h2 {
+    font-size: 20px;
+  }
+
+  .subtitle {
+    font-size: 13px;
+  }
+
+  .video-section-header,
+  .clip-analysis-header,
+  .clip-analysis-detail-header {
+    align-items: flex-start;
+  }
+
+  .summary-item {
+    flex-direction: column;
+    gap: 4px;
+  }
+
   .event-timeline-item {
     flex-direction: column;
   }
