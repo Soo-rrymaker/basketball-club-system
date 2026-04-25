@@ -3,6 +3,7 @@ from django.conf import settings
 
 # Create your views here.
 import os
+import threading
 from pathlib import Path
 
 from rest_framework import viewsets, status
@@ -810,12 +811,16 @@ class VideoAnalysisViewSet(viewsets.ModelViewSet):
                 created_by=request.user,
             )
 
-            process_video_clip_async(clip_analysis.id)
-            clip_analysis.refresh_from_db()
+            worker = threading.Thread(
+                target=process_video_clip_async,
+                args=(clip_analysis.id,),
+                daemon=True,
+            )
+            worker.start()
 
             return success_response({
                 'clip_analysis_id': clip_analysis.id,
-                'status': clip_analysis.status,
+                'status': 'processing',
                 'message': '片段分析任务已启动',
             })
         except VideoAnalysis.DoesNotExist:

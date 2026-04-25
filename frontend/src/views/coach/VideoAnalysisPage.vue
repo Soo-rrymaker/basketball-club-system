@@ -754,6 +754,7 @@ export default {
       clipAnalysisLoading: false,
       clipSubmitting: false,
       selectedClipAnalysis: null,
+      clipPollingTimer: null,
       // 分片上传相关状态
       chunkedUpload: {
         isUploading: false,
@@ -794,6 +795,7 @@ export default {
   beforeUnmount() {
     // 清理轮询
     this.cleanupPolling()
+    this.stopClipPolling()
   },
   methods: {
     async loadMatches() {
@@ -906,6 +908,33 @@ export default {
       }
     },
 
+    startClipPolling(clipId) {
+      this.stopClipPolling()
+      if (!clipId || !this.currentAnalysis?.id) return
+
+      this.clipPollingTimer = setInterval(async () => {
+        try {
+          const response = await getVideoClipAnalysisDetail(this.currentAnalysis.id, clipId)
+          this.selectedClipAnalysis = response
+          await this.loadClipAnalysisList()
+
+          if (response.status === 'completed' || response.status === 'failed') {
+            this.stopClipPolling()
+          }
+        } catch (error) {
+          console.error('??????????:', error)
+          this.stopClipPolling()
+        }
+      }, 3000)
+    },
+
+    stopClipPolling() {
+      if (this.clipPollingTimer) {
+        clearInterval(this.clipPollingTimer)
+        this.clipPollingTimer = null
+      }
+    },
+
     async analyzeCurrentClip() {
       if (!this.currentAnalysis?.id) return
       this.clipSubmitting = true
@@ -918,6 +947,7 @@ export default {
         await this.loadClipAnalysisList()
         if (response.clip_analysis_id) {
           await this.viewClipAnalysisDetail(response.clip_analysis_id)
+          this.startClipPolling(response.clip_analysis_id)
         }
       } catch (error) {
         console.error('????????:', error)
@@ -933,6 +963,11 @@ export default {
         const response = await getVideoClipAnalysisDetail(this.currentAnalysis.id, clipId)
         this.selectedClipAnalysis = response
         this.pendingClipSeekTime = null
+        if (response.status === 'processing' || response.status === 'pending') {
+          this.startClipPolling(clipId)
+        } else {
+          this.stopClipPolling()
+        }
       } catch (error) {
         console.error('??????????:', error)
         this.$message.error('??????????')
