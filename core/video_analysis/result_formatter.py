@@ -39,6 +39,11 @@ def build_default_result() -> Dict[str, Any]:
             "label": "低",
             "description": "当前结果更适合作为辅助参考。",
         },
+        "clip_effectiveness": "low",
+        "is_low_value_clip": False,
+        "clip_feedback": "",
+        "suggested_next_step": "",
+        "effectiveness_reasons": [],
         "analysis_summary": {
             "key_insights": [],
             "recommendations": [],
@@ -173,6 +178,19 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
         action_events=action_events,
         tactic_events=tactic_events,
     )
+    clip_effectiveness = build_clip_effectiveness(
+        player_count=result["player_count"],
+        action_count=result["action_count"],
+        actions_recognized=actions_recognized,
+        tactics_recognized=tactics_recognized,
+        player_stats=player_stats,
+        event_timeline=result["event_timeline"],
+    )
+    result["clip_effectiveness"] = clip_effectiveness["level"]
+    result["is_low_value_clip"] = clip_effectiveness["is_low_value_clip"]
+    result["clip_feedback"] = clip_effectiveness["clip_feedback"]
+    result["suggested_next_step"] = clip_effectiveness["suggested_next_step"]
+    result["effectiveness_reasons"] = clip_effectiveness["effectiveness_reasons"]
 
     return result
 
@@ -1321,6 +1339,105 @@ def build_result_reliability(
         "level": level,
         "label": _get_reliability_label(level),
         "description": description_map[level],
+    }
+
+
+def build_clip_effectiveness(
+    player_count: int,
+    action_count: int,
+    actions_recognized: Dict[str, int],
+    tactics_recognized: Dict[str, int],
+    player_stats: List[Dict[str, Any]],
+    event_timeline: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    dribbling = _safe_int(actions_recognized.get("dribbling"))
+    passing = _safe_int(actions_recognized.get("passing"))
+    shooting = _safe_int(actions_recognized.get("shooting"))
+    tactic_count = sum(_safe_int(value) for value in (tactics_recognized or {}).values())
+    event_count = len(event_timeline or [])
+    active_player_count = len(
+        [
+            item for item in player_stats
+            if (
+                _safe_int(item.get("action_involvement")) > 0
+                or _safe_float(item.get("total_distance")) > 20
+                or _safe_int(item.get("trajectory_points")) >= 3
+            )
+        ]
+    )
+    average_distance = (
+        sum(_safe_float(item.get("total_distance")) for item in player_stats) / max(len(player_stats), 1)
+        if player_stats
+        else 0.0
+    )
+
+    reasons: List[str] = []
+    score = 0
+
+    if passing > 0:
+        score += 2
+        reasons.append("包含传球发起事件")
+    if shooting > 0:
+        score += 2
+        reasons.append("包含出手尝试事件")
+    if dribbling > 0:
+        score += 1
+        reasons.append("包含持球推进事件")
+    if tactic_count > 0:
+        score += 2
+        reasons.append("识别到明确战术线索")
+    if action_count >= 3:
+        score += 2
+    elif action_count >= 1:
+        score += 1
+    else:
+        score -= 2
+        reasons.append("动作事件较少")
+
+    if player_count >= 4:
+        score += 1
+    elif player_count <= 2:
+        score -= 1
+        reasons.append("参与球员较少")
+
+    if event_count >= 3:
+        score += 1
+    elif event_count == 0:
+        score -= 1
+        reasons.append("缺少关键事件时间轴")
+
+    if active_player_count >= 3 or average_distance >= 80:
+        score += 1
+    elif average_distance <= 5 and active_player_count <= 1:
+        score -= 1
+        reasons.append("片段中有效移动较少")
+
+    if passing == 0 and shooting == 0 and dribbling == 0:
+        score -= 3
+        reasons.append("未识别到典型进攻动作")
+
+    if tactic_count == 0:
+        reasons.append("未识别到明确战术")
+
+    if score >= 5:
+        level = "high"
+        feedback = "当前片段包含较明确的攻防事件，适合用于回合分析和教练复盘。"
+        suggested_next_step = "可继续结合关键事件、球员角色和 AI 辅助建议进行复盘。"
+    elif score >= 2:
+        level = "medium"
+        feedback = "当前片段包含部分有效攻防事件，可作为辅助复盘参考，但结论仍需结合录像回看。"
+        suggested_next_step = "建议优先查看关键事件时间轴，并结合视频确认传球、推进或终结是否完整。"
+    else:
+        level = "low"
+        feedback = "当前片段有效攻防事件较少，建议重新选择包含传球、突破、投篮或攻防转换的片段。"
+        suggested_next_step = "建议重新选择 10–60 秒的活球回合，优先挑选快攻、传切、挡拆或投篮终结片段。"
+
+    return {
+        "level": level,
+        "is_low_value_clip": level == "low",
+        "clip_feedback": feedback,
+        "suggested_next_step": suggested_next_step,
+        "effectiveness_reasons": _deduplicate_text_items(reasons),
     }
 
 

@@ -160,14 +160,14 @@
                   type="warning"
                   size="small"
                   @click="retryAnalysis(row)">
-                  重新分析
+                  重新处理
                 </el-button>
                 <el-button
                   v-if="row.status === 'processing'"
                   type="info"
                   size="small"
                   @click="checkStatus(row)">
-                  检查状态
+                  查看进度
                 </el-button>
               </template>
             </el-table-column>
@@ -583,19 +583,19 @@
                 </el-col>
                 <el-col :span="12">
                   <div class="summary-item">
-                    <span class="label">分析状态：</span>
+                    <span class="label">素材处理状态：</span>
                     <span class="value">{{ currentAnalysis.status_display || currentAnalysis.status || '--' }}</span>
                   </div>
                   <div class="summary-item">
-                    <span class="label">是否支持回看：</span>
+                    <span class="label">整场回看：</span>
                     <span class="value">{{ canRenderBrowserVideo() ? '支持' : '暂不支持' }}</span>
                   </div>
                   <div class="summary-item">
-                    <span class="label">播放状态提示：</span>
+                    <span class="label">回看提示：</span>
                     <span class="value">{{ getCurrentPlaybackMessage() || '--' }}</span>
                   </div>
                   <div class="summary-item">
-                    <span class="label">已创建片段分析：</span>
+                    <span class="label">片段复盘数量：</span>
                     <span class="value">{{ getClipAnalysisCount() }} 个</span>
                   </div>
                 </el-col>

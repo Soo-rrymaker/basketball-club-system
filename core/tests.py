@@ -35,6 +35,11 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertIn("event_timeline", result)
         self.assertIn("analysis_explanations", result)
         self.assertIn("result_reliability", result)
+        self.assertIn("clip_effectiveness", result)
+        self.assertIn("is_low_value_clip", result)
+        self.assertIn("clip_feedback", result)
+        self.assertIn("suggested_next_step", result)
+        self.assertIn("effectiveness_reasons", result)
         self.assertIn("analysis_summary", result)
         self.assertIn("key_insights", result["analysis_summary"])
         self.assertIn("recommendations", result["analysis_summary"])
@@ -115,6 +120,126 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertEqual(result["player_highlights"]["top_playmaker"]["player_name"], "Player 7")
         self.assertTrue(result["analysis_summary"]["key_insights"])
         self.assertTrue(result["analysis_summary"]["recommendations"])
+        self.assertEqual(result["clip_effectiveness"], "high")
+        self.assertFalse(result["is_low_value_clip"])
+
+    def test_format_analysis_result_marks_empty_action_clip_as_low_value(self):
+        analysis_results = {
+            "video_info": {"duration": 20.0, "frame_count": 600},
+            "tracks": [
+                {
+                    "track_id": 2,
+                    "player_name": "Player 2",
+                    "team": "team_a",
+                    "trajectory_points": 1,
+                    "total_distance": 0.0,
+                    "action_counts": {},
+                }
+            ],
+            "actions": [],
+            "tactics": [],
+        }
+
+        result = format_analysis_result(analysis_results)
+
+        self.assertEqual(result["clip_effectiveness"], "low")
+        self.assertTrue(result["is_low_value_clip"])
+        self.assertIn("有效攻防事件较少", result["clip_feedback"])
+        self.assertTrue(result["suggested_next_step"])
+
+    def test_format_analysis_result_marks_sparse_clip_as_medium_value(self):
+        analysis_results = {
+            "video_info": {"duration": 24.0, "frame_count": 720},
+            "tracks": [
+                {
+                    "track_id": 9,
+                    "player_name": "Player 9",
+                    "team": "team_a",
+                    "trajectory_points": 5,
+                    "total_distance": 65.0,
+                    "action_counts": {"dribble": 1},
+                },
+                {
+                    "track_id": 11,
+                    "player_name": "Player 11",
+                    "team": "team_b",
+                    "trajectory_points": 4,
+                    "total_distance": 42.0,
+                    "action_counts": {},
+                },
+                {
+                    "track_id": 15,
+                    "player_name": "Player 15",
+                    "team": "team_a",
+                    "trajectory_points": 3,
+                    "total_distance": 36.0,
+                    "action_counts": {},
+                },
+            ],
+            "actions": [
+                {"action_type": "dribble", "start_frame": 120, "end_frame": 135, "participants": [9]},
+            ],
+            "tactics": [],
+        }
+
+        result = format_analysis_result(analysis_results)
+
+        self.assertEqual(result["clip_effectiveness"], "medium")
+        self.assertFalse(result["is_low_value_clip"])
+        self.assertIn("辅助复盘参考", result["clip_feedback"])
+
+    def test_format_analysis_result_keeps_typical_possession_clip_out_of_low_value(self):
+        analysis_results = {
+            "video_info": {"duration": 18.0, "frame_count": 540, "fps": 30.0},
+            "tracks": [
+                {
+                    "track_id": 46,
+                    "player_name": "Player 46",
+                    "team": "team_a",
+                    "trajectory_points": 8,
+                    "total_distance": 140.0,
+                    "action_counts": {"pass": 1},
+                },
+                {
+                    "track_id": 9,
+                    "player_name": "Player 9",
+                    "team": "team_b",
+                    "trajectory_points": 10,
+                    "total_distance": 180.0,
+                    "field_goal_attempted": 1,
+                    "action_counts": {"shoot": 1, "dribble": 1},
+                },
+                {
+                    "track_id": 12,
+                    "player_name": "Player 12",
+                    "team": "team_a",
+                    "trajectory_points": 6,
+                    "total_distance": 96.0,
+                    "action_counts": {},
+                },
+                {
+                    "track_id": 18,
+                    "player_name": "Player 18",
+                    "team": "team_b",
+                    "trajectory_points": 5,
+                    "total_distance": 88.0,
+                    "action_counts": {},
+                },
+            ],
+            "actions": [
+                {"action_type": "pass", "start_frame": 120, "end_frame": 135, "passer_id": 46, "receiver_id": 9},
+                {"action_type": "shoot", "start_frame": 150, "end_frame": 156, "shooter_id": 9},
+            ],
+            "tactics": [
+                {"tactic_type": "fast_break", "start_frame": 118, "end_frame": 158, "participants": [46, 9]},
+            ],
+        }
+
+        result = format_analysis_result(analysis_results)
+
+        self.assertNotEqual(result["clip_effectiveness"], "low")
+        self.assertFalse(result["is_low_value_clip"])
+        self.assertGreaterEqual(result["tactics_recognized"]["fast_break"], 1)
 
     def test_format_analysis_result_handles_non_dict_input(self):
         result = format_analysis_result(None)
