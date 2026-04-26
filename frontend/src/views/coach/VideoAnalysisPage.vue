@@ -359,6 +359,21 @@
                   {{ selectedClipAnalysis.failure_reason }}
                 </div>
 
+                <div
+                  v-if="getSelectedClipEffectivenessFeedback()"
+                  :class="['clip-effectiveness-card', { 'is-low-value': isSelectedClipLowValue() }]">
+                  <div class="clip-effectiveness-title">
+                    <span>片段有效性：{{ getSelectedClipEffectivenessLabel() }}</span>
+                    <el-tag size="small" :type="getSelectedClipEffectivenessTagType()">
+                      {{ isSelectedClipLowValue() ? '建议重新选段' : '可继续复盘' }}
+                    </el-tag>
+                  </div>
+                  <div class="clip-effectiveness-text">{{ getSelectedClipEffectivenessFeedback() }}</div>
+                  <div v-if="getSelectedClipSuggestedNextStep()" class="clip-effectiveness-text clip-effectiveness-next">
+                    下一步建议：{{ getSelectedClipSuggestedNextStep() }}
+                  </div>
+                </div>
+
                 <video
                   v-if="canRenderClipVideo()"
                   ref="clipVideo"
@@ -500,7 +515,9 @@
                     </div>
                   </div>
 
-                  <div v-if="getSelectedClipTacticExplanations().length" class="clip-explanation-section">
+                  <div
+                    v-if="getSelectedClipTacticExplanations().length && !isSelectedClipLowValue()"
+                    class="clip-explanation-section">
                     <div class="analysis-section-title">战术解释</div>
                     <div class="clip-bullet-list">
                       <div
@@ -512,7 +529,9 @@
                     </div>
                   </div>
 
-                  <div v-if="getSelectedClipAdvice().length" class="clip-explanation-section">
+                  <div
+                    v-if="getSelectedClipAdvice().length && !isSelectedClipLowValue()"
+                    class="clip-explanation-section">
                     <div class="analysis-section-title">AI 辅助建议</div>
                     <div class="clip-bullet-list">
                       <div
@@ -520,6 +539,18 @@
                         :key="`advice-${index}`"
                         class="clip-bullet-item">
                         {{ item }}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-else-if="isSelectedClipLowValue()" class="clip-explanation-section">
+                    <div class="analysis-section-title">AI 辅助建议</div>
+                    <div class="clip-bullet-list">
+                      <div class="clip-bullet-item">
+                        当前片段更适合作为素材回看，不建议直接据此形成完整战术结论。
+                      </div>
+                      <div class="clip-bullet-item">
+                        建议重新选择包含传球、突破、投篮或攻防转换的活球回合作为复盘对象。
                       </div>
                     </div>
                   </div>
@@ -1348,6 +1379,38 @@ export default {
       return this.selectedClipAnalysis?.detection_results || {}
     },
 
+    getSelectedClipEffectiveness() {
+      return this.getSelectedClipDetectionResults().clip_effectiveness || 'medium'
+    },
+
+    isSelectedClipLowValue() {
+      return Boolean(this.getSelectedClipDetectionResults().is_low_value_clip)
+    },
+
+    getSelectedClipEffectivenessLabel() {
+      return {
+        high: '高',
+        medium: '中',
+        low: '低'
+      }[this.getSelectedClipEffectiveness()] || '中'
+    },
+
+    getSelectedClipEffectivenessTagType() {
+      return {
+        high: 'success',
+        medium: 'warning',
+        low: 'danger'
+      }[this.getSelectedClipEffectiveness()] || 'info'
+    },
+
+    getSelectedClipEffectivenessFeedback() {
+      return this.getSelectedClipDetectionResults().clip_feedback || ''
+    },
+
+    getSelectedClipSuggestedNextStep() {
+      return this.getSelectedClipDetectionResults().suggested_next_step || ''
+    },
+
     getSelectedClipActionMap() {
       return this.getSelectedClipDetectionResults().actions_recognized || {}
     },
@@ -2090,6 +2153,41 @@ export default {
   color: #c45656;
   border-radius: 8px;
   font-size: 13px;
+}
+
+.clip-effectiveness-card {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f7f9fc;
+  border: 1px solid #e8edf5;
+}
+
+.clip-effectiveness-card.is-low-value {
+  background: #fff8f2;
+  border-color: #f3d19e;
+}
+
+.clip-effectiveness-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 8px;
+}
+
+.clip-effectiveness-text {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #606266;
+}
+
+.clip-effectiveness-next {
+  margin-top: 6px;
 }
 
 .clip-analysis-result-summary {
