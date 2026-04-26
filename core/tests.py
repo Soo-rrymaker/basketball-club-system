@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 
 from .models import Event, Match, VideoAnalysis, VideoClipAnalysis
 from .serializers import VideoClipAnalysisCreateSerializer
-from .tasks import _build_analyzer_config, _normalize_video_info, analyze_video
+from .tasks import _build_analyzer_config, _build_clip_analyzer_config, _normalize_video_info, analyze_video
 from .video_analysis.analyzer import BasketballAnalyzer
 from .video_analysis.behavior_recognizer import BehaviorRecognizer
 from .video_analysis.behavior_recognizer import BasketballAction
@@ -40,6 +40,9 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertIn("clip_feedback", result)
         self.assertIn("suggested_next_step", result)
         self.assertIn("effectiveness_reasons", result)
+        self.assertIn("diagnostics", result)
+        self.assertIn("sampling_interval", result["diagnostics"])
+        self.assertIn("confidence_summary", result["diagnostics"])
         self.assertIn("analysis_summary", result)
         self.assertIn("key_insights", result["analysis_summary"])
         self.assertIn("recommendations", result["analysis_summary"])
@@ -122,6 +125,61 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertTrue(result["analysis_summary"]["recommendations"])
         self.assertEqual(result["clip_effectiveness"], "high")
         self.assertFalse(result["is_low_value_clip"])
+        self.assertIn("diagnostics", result)
+        self.assertEqual(result["diagnostics"]["total_frames"], 2400)
+
+    def test_format_analysis_result_includes_diagnostics_from_runtime_metadata(self):
+        analysis_results = {
+            "video_info": {"duration": 18.0, "frame_count": 540},
+            "statistics": {
+                "tracking_stats": {"average_latest_confidence": 0.84, "player_tracks": 4},
+                "action_stats": {"average_confidence": 0.72, "total_actions": 3},
+                "tactic_stats": {"total_tactics": 1},
+            },
+            "runtime_metadata": {
+                "sampling": {
+                    "frame_interval": 1,
+                    "sampled_frame_count": 540,
+                },
+                "detection": {
+                    "frames_with_detections": 320,
+                    "player_detections": 92,
+                    "ball_detections": 7,
+                },
+                "tracking": {"player_tracks": 4},
+                "actions": {"total_actions": 3},
+                "tactics": {"total_tactics": 1},
+            },
+            "tracks": [
+                {
+                    "track_id": 9,
+                    "player_name": "Player 9",
+                    "team": "team_a",
+                    "trajectory_points": 8,
+                    "total_distance": 120.0,
+                    "action_counts": {"dribble": 1, "shoot": 1},
+                }
+            ],
+            "actions": [
+                {"action_type": "dribble", "start_frame": 90, "end_frame": 110},
+                {"action_type": "pass", "start_frame": 112, "end_frame": 118},
+                {"action_type": "shoot", "start_frame": 130, "end_frame": 136},
+            ],
+            "tactics": [
+                {"tactic_type": "fast_break", "start_frame": 88, "end_frame": 138},
+            ],
+        }
+
+        result = format_analysis_result(analysis_results)
+
+        self.assertEqual(result["diagnostics"]["sampling_interval"], 1)
+        self.assertEqual(result["diagnostics"]["processed_frames"], 540)
+        self.assertEqual(result["diagnostics"]["player_detections"], 92)
+        self.assertEqual(result["diagnostics"]["ball_detections"], 7)
+        self.assertEqual(result["diagnostics"]["stable_tracks"], 4)
+        self.assertEqual(result["diagnostics"]["action_candidates"], 3)
+        self.assertEqual(result["diagnostics"]["tactic_candidates"], 1)
+        self.assertTrue(result["diagnostics"]["confidence_summary"]["summary"])
 
     def test_format_analysis_result_marks_empty_action_clip_as_low_value(self):
         analysis_results = {
@@ -864,6 +922,27 @@ class VideoAnalysisTaskConfigTests(SimpleTestCase):
         self.assertGreater(normalized["file_size_mb"], 7000)
         config = _build_analyzer_config(normalized)
         self.assertEqual(config["runtime"]["sampling_mode"], "extreme_sampling")
+
+    def test_build_clip_analyzer_config_uses_full_frame_for_short_clips(self):
+        config = _build_clip_analyzer_config(24)
+
+        self.assertEqual(config["video_processor"]["frame_interval"], 1)
+        self.assertEqual(config["analysis"]["batch_size"], 10)
+        self.assertEqual(config["runtime"]["sampling_mode"], "clip_dense")
+
+    def test_build_clip_analyzer_config_uses_dense_sampling_for_mid_clips(self):
+        config = _build_clip_analyzer_config(45)
+
+        self.assertEqual(config["video_processor"]["frame_interval"], 2)
+        self.assertEqual(config["analysis"]["batch_size"], 8)
+        self.assertEqual(config["runtime"]["sampling_mode"], "clip_balanced_dense")
+
+    def test_build_clip_analyzer_config_uses_medium_dense_sampling_for_long_clips(self):
+        config = _build_clip_analyzer_config(90)
+
+        self.assertEqual(config["video_processor"]["frame_interval"], 5)
+        self.assertEqual(config["analysis"]["batch_size"], 8)
+        self.assertEqual(config["runtime"]["sampling_mode"], "clip_medium_dense")
 
 
 class ByteTrackTrackerTests(SimpleTestCase):

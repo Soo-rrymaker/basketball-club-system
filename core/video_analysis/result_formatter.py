@@ -44,6 +44,23 @@ def build_default_result() -> Dict[str, Any]:
         "clip_feedback": "",
         "suggested_next_step": "",
         "effectiveness_reasons": [],
+        "diagnostics": {
+            "total_frames": 0,
+            "processed_frames": 0,
+            "sampling_interval": 1,
+            "player_detections": 0,
+            "ball_detections": 0,
+            "stable_tracks": 0,
+            "action_candidates": 0,
+            "tactic_candidates": 0,
+            "low_value_reason": "",
+            "confidence_summary": {
+                "signal_level": "low",
+                "tracking_confidence": 0.0,
+                "action_confidence": 0.0,
+                "summary": "",
+            },
+        },
         "analysis_summary": {
             "key_insights": [],
             "recommendations": [],
@@ -84,6 +101,9 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
 
     video_info = analysis_results.get("video_info") or {}
     statistics = analysis_results.get("statistics") or {}
+    runtime_metadata = analysis_results.get("runtime_metadata") or {}
+    if not isinstance(runtime_metadata, dict):
+        runtime_metadata = {}
     action_stats = statistics.get("action_stats") or {}
     tracks = _coerce_dict_list(
         analysis_results.get("tracks") or statistics.get("player_summaries") or []
@@ -191,6 +211,15 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     result["clip_feedback"] = clip_effectiveness["clip_feedback"]
     result["suggested_next_step"] = clip_effectiveness["suggested_next_step"]
     result["effectiveness_reasons"] = clip_effectiveness["effectiveness_reasons"]
+    result["diagnostics"] = build_analysis_diagnostics(
+        analysis_results=analysis_results,
+        runtime_metadata=runtime_metadata,
+        player_stats=player_stats,
+        actions_recognized=actions_recognized,
+        tactics_recognized=tactics_recognized,
+        event_timeline=result["event_timeline"],
+        clip_effectiveness=clip_effectiveness,
+    )
 
     return result
 
@@ -1339,6 +1368,180 @@ def build_result_reliability(
         "level": level,
         "label": _get_reliability_label(level),
         "description": description_map[level],
+    }
+
+
+def build_analysis_diagnostics(
+    analysis_results: Dict[str, Any],
+    runtime_metadata: Dict[str, Any],
+    player_stats: List[Dict[str, Any]],
+    actions_recognized: Dict[str, int],
+    tactics_recognized: Dict[str, int],
+    event_timeline: List[Dict[str, Any]],
+    clip_effectiveness: Dict[str, Any],
+) -> Dict[str, Any]:
+    video_info = analysis_results.get("video_info") or {}
+    statistics = analysis_results.get("statistics") or {}
+    detection_stats = statistics.get("detection_stats") or {}
+    tracking_stats = statistics.get("tracking_stats") or {}
+    action_stats = statistics.get("action_stats") or {}
+    tactic_stats = statistics.get("tactic_stats") or {}
+    runtime_sampling = runtime_metadata.get("sampling") or {}
+    runtime_detection = runtime_metadata.get("detection") or {}
+    runtime_tracking = runtime_metadata.get("tracking") or {}
+    runtime_actions = runtime_metadata.get("actions") or {}
+    runtime_tactics = runtime_metadata.get("tactics") or {}
+
+    total_frames = _safe_int(video_info.get("frame_count"))
+    processed_frames = _safe_int(
+        runtime_sampling.get("sampled_frame_count")
+        or runtime_detection.get("frames_with_detections")
+        or statistics.get("total_frames_processed")
+    )
+    sampling_interval = max(
+        1,
+        _safe_int(runtime_sampling.get("frame_interval") or video_info.get("frame_interval") or 1),
+    )
+    player_detections = _safe_int(
+        runtime_detection.get("player_detections") or detection_stats.get("player_detections")
+    )
+    ball_detections = _safe_int(
+        runtime_detection.get("ball_detections") or detection_stats.get("ball_detections")
+    )
+    stable_tracks = _safe_int(
+        runtime_tracking.get("player_tracks") or tracking_stats.get("player_tracks")
+    )
+    if stable_tracks <= 0:
+        stable_tracks = len(
+            [
+                item for item in player_stats
+                if _safe_int(item.get("trajectory_points")) >= 3
+                or _safe_float(item.get("total_distance")) >= 20
+            ]
+        )
+
+    action_candidates = _safe_int(
+        runtime_actions.get("total_actions")
+        or action_stats.get("total_actions")
+        or sum(_safe_int(value) for value in (actions_recognized or {}).values())
+    )
+    tactic_candidates = _safe_int(
+        runtime_tactics.get("total_tactics")
+        or tactic_stats.get("total_tactics")
+        or sum(_safe_int(value) for value in (tactics_recognized or {}).values())
+    )
+
+    tracking_confidence = round(
+        _safe_float(tracking_stats.get("average_latest_confidence")),
+        4,
+    )
+    action_confidence = round(
+        _safe_float(action_stats.get("average_confidence")),
+        4,
+    )
+
+    low_value_reason = _build_low_value_reason(
+        clip_effectiveness=clip_effectiveness,
+        processed_frames=processed_frames,
+        total_frames=total_frames,
+        sampling_interval=sampling_interval,
+        player_detections=player_detections,
+        ball_detections=ball_detections,
+        stable_tracks=stable_tracks,
+        action_candidates=action_candidates,
+        tactic_candidates=tactic_candidates,
+        event_count=len(event_timeline or []),
+    )
+
+    confidence_summary = build_confidence_summary(
+        tracking_confidence=tracking_confidence,
+        action_confidence=action_confidence,
+        player_detections=player_detections,
+        ball_detections=ball_detections,
+        stable_tracks=stable_tracks,
+        action_candidates=action_candidates,
+        tactic_candidates=tactic_candidates,
+    )
+
+    return {
+        "total_frames": total_frames,
+        "processed_frames": processed_frames,
+        "sampling_interval": sampling_interval,
+        "player_detections": player_detections,
+        "ball_detections": ball_detections,
+        "stable_tracks": stable_tracks,
+        "action_candidates": action_candidates,
+        "tactic_candidates": tactic_candidates,
+        "low_value_reason": low_value_reason,
+        "confidence_summary": confidence_summary,
+    }
+
+
+def _build_low_value_reason(
+    clip_effectiveness: Dict[str, Any],
+    processed_frames: int,
+    total_frames: int,
+    sampling_interval: int,
+    player_detections: int,
+    ball_detections: int,
+    stable_tracks: int,
+    action_candidates: int,
+    tactic_candidates: int,
+    event_count: int,
+) -> str:
+    if clip_effectiveness.get("is_low_value_clip"):
+        if action_candidates == 0 and tactic_candidates == 0:
+            return "片段本身有效攻防事件较少，当前更像暂停、热身或死球等待片段。"
+        if ball_detections <= 1:
+            return "篮球检测结果较少，难以形成稳定的动作或战术判断。"
+        if stable_tracks <= 1 or player_detections <= 2:
+            return "稳定轨迹较少，当前片段缺少足够的连续攻防参与信息。"
+
+    if total_frames > 0 and processed_frames > 0 and processed_frames < max(3, total_frames // 4):
+        return "当前片段采样较稀，可能遗漏了短时动作细节。"
+    if ball_detections <= 1 and action_candidates <= 1:
+        return "球的检测较少，当前结果更多依赖球员轨迹推断。"
+    if event_count == 0 and action_candidates == 0:
+        return "当前片段未形成明显关键事件，建议优先选择更完整的活球回合。"
+    return ""
+
+
+def build_confidence_summary(
+    tracking_confidence: float,
+    action_confidence: float,
+    player_detections: int,
+    ball_detections: int,
+    stable_tracks: int,
+    action_candidates: int,
+    tactic_candidates: int,
+) -> Dict[str, Any]:
+    score = 0.0
+    if tracking_confidence > 0:
+        score += tracking_confidence * 0.45
+    if action_confidence > 0:
+        score += action_confidence * 0.35
+    if stable_tracks >= 3:
+        score += 0.1
+    if ball_detections >= 2:
+        score += 0.05
+    if action_candidates >= 2 or tactic_candidates >= 1:
+        score += 0.05
+
+    signal_level = _classify_reliability(score)
+    if stable_tracks <= 1 and player_detections <= 2:
+        summary = "稳定轨迹较少，当前结果更适合作为辅助回看参考。"
+    elif ball_detections <= 1 and action_candidates <= 1:
+        summary = "球的检测和动作候选较少，建议结合视频回看理解片段。"
+    elif tactic_candidates > 0 or action_candidates >= 3:
+        summary = "当前片段已形成较明确的动作或战术线索，可继续用于回合复盘。"
+    else:
+        summary = "当前片段可用于辅助复盘，但建议结合录像继续判断。"
+
+    return {
+        "signal_level": signal_level,
+        "tracking_confidence": tracking_confidence,
+        "action_confidence": action_confidence,
+        "summary": summary,
     }
 
 

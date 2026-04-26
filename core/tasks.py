@@ -92,17 +92,17 @@ def _build_clip_analyzer_config(clip_duration, clip_video_info=None):
     """为短片段生成更密集的分析配置。"""
     clip_duration = float(clip_duration or 0)
     frame_interval = 1
-    batch_size = 8
+    batch_size = 10
     sampling_mode = 'clip_dense'
 
-    if clip_duration > 90:
-        frame_interval = 3
-        batch_size = 6
-        sampling_mode = 'clip_medium'
-    elif clip_duration > 45:
+    if clip_duration > 60:
+        frame_interval = 5
+        batch_size = 8
+        sampling_mode = 'clip_medium_dense'
+    elif clip_duration > 30:
         frame_interval = 2
-        batch_size = 6
-        sampling_mode = 'clip_balanced'
+        batch_size = 8
+        sampling_mode = 'clip_balanced_dense'
 
     return {
         'video_processor': {
@@ -238,7 +238,11 @@ def analyze_video(video_analysis_id):
                 )
                 
                 # 转换为系统需要的格式
-                analysis_result = _generate_analysis_result(results, video_analysis)
+                analysis_result = _generate_analysis_result(
+                    results,
+                    video_analysis,
+                    runtime_metadata=analyzer_runtime_metadata,
+                )
                 if not _is_valid_analysis_result(analysis_result):
                     raise ValueError("真实分析结果为空或无效，已切换到回退结果")
                 analysis_result = _attach_result_metadata(
@@ -352,14 +356,17 @@ def analyze_video(video_analysis_id):
             
         return False
 
-def _generate_analysis_result(analysis_results, video_analysis):
+def _generate_analysis_result(analysis_results, video_analysis, runtime_metadata=None):
     """
     将真实分析器输出统一交给结果适配层处理。
 
     这里保留同名函数，避免影响现有任务主流程调用入口。
     """
     try:
-        return format_analysis_result(analysis_results, video_analysis=video_analysis)
+        payload = dict(analysis_results or {}) if isinstance(analysis_results, dict) else analysis_results
+        if isinstance(payload, dict) and runtime_metadata:
+            payload['runtime_metadata'] = _make_json_safe(runtime_metadata)
+        return format_analysis_result(payload, video_analysis=video_analysis)
     except Exception as e:
         logger.error(f"结果适配失败: {str(e)}")
         return _generate_simulated_result(video_analysis)
@@ -634,7 +641,11 @@ def analyze_video_clip(clip_analysis_id):
             else {}
         )
 
-        analysis_result = _generate_analysis_result(results, source_video_analysis)
+        analysis_result = _generate_analysis_result(
+            results,
+            source_video_analysis,
+            runtime_metadata=analyzer_runtime_metadata,
+        )
         if not _is_valid_analysis_result(analysis_result):
             raise ValueError('clip_analysis_result_invalid')
 

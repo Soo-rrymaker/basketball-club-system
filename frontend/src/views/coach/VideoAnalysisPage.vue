@@ -374,6 +374,51 @@
                   </div>
                 </div>
 
+                <div v-if="hasSelectedClipDiagnostics()" class="clip-explanation-section">
+                  <div class="analysis-section-title">分析诊断</div>
+                  <el-row :gutter="12" class="clip-overview-grid">
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">采样密度：</span>
+                          <span class="value">{{ getSelectedClipSamplingLabel() }}</span>
+                        </div>
+                        <div class="clip-summary-note">{{ getSelectedClipProcessedFramesSummary() }}</div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">检测结果：</span>
+                          <span class="value">{{ getSelectedClipDetectionSummary() }}</span>
+                        </div>
+                        <div class="clip-summary-note">球员检测 {{ getSelectedClipDiagnostics().player_detections || 0 }} 次，篮球检测 {{ getSelectedClipDiagnostics().ball_detections || 0 }} 次。</div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">稳定轨迹：</span>
+                          <span class="value">{{ getSelectedClipDiagnostics().stable_tracks || 0 }}</span>
+                        </div>
+                        <div class="clip-summary-note">{{ getSelectedClipConfidenceSummaryLine() }}</div>
+                      </el-card>
+                    </el-col>
+                  </el-row>
+
+                  <div class="clip-bullet-list">
+                    <div class="clip-bullet-item">
+                      动作候选 {{ getSelectedClipDiagnostics().action_candidates || 0 }} 个，战术候选 {{ getSelectedClipDiagnostics().tactic_candidates || 0 }} 个。
+                    </div>
+                    <div v-if="getSelectedClipLowValueReason()" class="clip-bullet-item">
+                      为什么结果少：{{ getSelectedClipLowValueReason() }}
+                    </div>
+                    <div v-else class="clip-bullet-item">
+                      {{ getSelectedClipConfidenceSummaryLine() }}
+                    </div>
+                  </div>
+                </div>
+
                 <video
                   v-if="canRenderClipVideo()"
                   ref="clipVideo"
@@ -1409,6 +1454,57 @@ export default {
 
     getSelectedClipSuggestedNextStep() {
       return this.getSelectedClipDetectionResults().suggested_next_step || ''
+    },
+
+    getSelectedClipDiagnostics() {
+      const diagnostics = this.getSelectedClipDetectionResults().diagnostics
+      return diagnostics && typeof diagnostics === 'object' ? diagnostics : {}
+    },
+
+    hasSelectedClipDiagnostics() {
+      const diagnostics = this.getSelectedClipDiagnostics()
+      return Object.keys(diagnostics).length > 0
+    },
+
+    getSelectedClipSamplingLabel() {
+      const interval = Number(this.getSelectedClipDiagnostics().sampling_interval || 1)
+      if (interval <= 1) return '逐帧/极高'
+      if (interval <= 2) return '高密度'
+      if (interval <= 3) return '较高'
+      if (interval <= 5) return '中等'
+      return `间隔 ${interval} 帧`
+    },
+
+    getSelectedClipProcessedFramesSummary() {
+      const diagnostics = this.getSelectedClipDiagnostics()
+      const processed = Number(diagnostics.processed_frames || 0)
+      const total = Number(diagnostics.total_frames || 0)
+      if (processed > 0 && total > 0) {
+        return `本次分析处理了 ${processed}/${total} 帧。`
+      }
+      if (processed > 0) {
+        return `本次分析处理了 ${processed} 帧。`
+      }
+      return '当前未记录处理帧统计。'
+    },
+
+    getSelectedClipDetectionSummary() {
+      const diagnostics = this.getSelectedClipDiagnostics()
+      const players = Number(diagnostics.player_detections || 0)
+      const ball = Number(diagnostics.ball_detections || 0)
+      if (players <= 0 && ball <= 0) return '检测较少'
+      if (players > 0 && ball <= 0) return '以球员检测为主'
+      if (players > 0 && ball > 0) return '球员与篮球均有检测'
+      return '基础检测可用'
+    },
+
+    getSelectedClipConfidenceSummaryLine() {
+      const confidenceSummary = this.getSelectedClipDiagnostics().confidence_summary || {}
+      return confidenceSummary.summary || '当前片段可结合关键事件和视频回看继续判断。'
+    },
+
+    getSelectedClipLowValueReason() {
+      return this.getSelectedClipDiagnostics().low_value_reason || ''
     },
 
     getSelectedClipActionMap() {
