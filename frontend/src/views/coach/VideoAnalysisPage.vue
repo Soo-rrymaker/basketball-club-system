@@ -1,8 +1,8 @@
 ﻿<template>
   <div class="video-analysis-page">
     <div class="page-header">
-      <h2>视频分析</h2>
-      <p class="subtitle">上传比赛视频，查看素材并发起片段分析。</p>
+      <h2>视频素材复盘</h2>
+      <p class="subtitle">上传比赛视频素材，截取关键回合，并完成教练复盘场景下的 AI 辅助分析。</p>
     </div>
 
     <div class="content-container">
@@ -11,7 +11,7 @@
         <el-card class="upload-card">
           <template #header>
             <div class="clearfix">
-              <span>上传比赛视频</span>
+              <span>上传比赛视频素材</span>
             </div>
           </template>
           <el-form :model="uploadForm" :rules="uploadRules" ref="uploadFormRef" label-width="100px">
@@ -68,14 +68,14 @@
         </el-card>
       </div>
 
-      <!-- 分析记录列表 -->
+      <!-- 素材记录列表 -->
       <div class="analysis-list">
         <el-card>
           <template #header>
             <div class="clearfix">
-              <span>分析记录</span>
+              <span>视频素材记录</span>
               <el-button type="primary" size="small" @click="refreshList" style="float: right">
-                <i class="el-icon-refresh"></i> 刷新
+                <i class="el-icon-refresh"></i> 刷新列表
               </el-button>
             </div>
           </template>
@@ -153,7 +153,7 @@
                   type="primary"
                   size="small"
                   @click="viewResults(row)">
-                  查看素材
+                  进入复盘
                 </el-button>
                 <el-button
                   v-if="row.status === 'failed'"
@@ -187,7 +187,7 @@
           <h3>{{ currentAnalysis.match_info.event_name }}</h3>
           <p>{{ currentAnalysis.match_info.team_a }} vs {{ currentAnalysis.match_info.team_b }}</p>
           <p class="text-muted">{{ formatDateTime(currentAnalysis.match_info.match_time) }}</p>
-          <p class="text-muted">AI 辅助复盘</p>
+          <p class="text-muted">片段复盘工作台</p>
           <div v-if="getCurrentResultSource()" class="result-source-row">
             <el-tag :type="getResultSourceTagType(getCurrentResultSource())" size="small">
               {{ getResultSourceLabel(getCurrentResultSource()) }}
@@ -250,6 +250,313 @@
             </el-card>
           </div>
 
+          <div class="clip-analysis-section">
+            <el-card>
+              <template #header>
+                <div class="clip-analysis-header">
+                  <div>
+                    <div class="clip-analysis-title">片段复盘</div>
+                    <div class="clip-analysis-subtitle">从整场素材中选择单个回合或关键连续片段，发起回合分析与片段复盘。</div>
+                  </div>
+                  <span class="clip-analysis-hint">建议优先分析 10–60 秒的活球片段。</span>
+                </div>
+              </template>
+
+              <div class="clip-analysis-form">
+                <div class="clip-workflow-banner">
+                  <div class="clip-workflow-title">片段复盘主流程</div>
+                  <div class="clip-workflow-text">定位关键回合，截取短片段，结合关键事件和 AI 辅助建议完成教练复盘。</div>
+                </div>
+                <div class="clip-guidance-grid">
+                  <div class="clip-guidance-card">
+                    <div class="clip-guidance-title">推荐片段</div>
+                    <div class="clip-guidance-text">快攻、传切配合、挡拆、投篮终结、攻防转换等连续回合。</div>
+                  </div>
+                  <div class="clip-guidance-card">
+                    <div class="clip-guidance-title">谨慎选择</div>
+                    <div class="clip-guidance-text">暂停、热身、死球等待等片段可能无法形成有效回合分析。</div>
+                  </div>
+                </div>
+                <el-row :gutter="12">
+                  <el-col :span="6">
+                    <div class="clip-field-label">开始时间</div>
+                    <el-input-number v-model="clipForm.start_time" :min="0" :step="1" label="开始秒数" style="width: 100%" />
+                  </el-col>
+                  <el-col :span="6">
+                    <div class="clip-field-label">结束时间</div>
+                    <el-input-number v-model="clipForm.end_time" :min="0" :step="1" label="结束秒数" style="width: 100%" />
+                  </el-col>
+                  <el-col :span="4">
+                    <div class="clip-duration-display">
+                      <div class="clip-field-label">片段时长</div>
+                      <div class="clip-duration-value">{{ getCurrentClipDuration() }} 秒</div>
+                    </div>
+                  </el-col>
+                  <el-col :span="8" class="clip-form-actions">
+                    <el-button size="small" @click="setCurrentTimeAsClipStart">当前播放时间设为开始</el-button>
+                    <el-button size="small" @click="setCurrentTimeAsClipEnd">当前播放时间设为结束</el-button>
+                    <el-button type="primary" :loading="clipSubmitting" @click="analyzeCurrentClip">开始回合分析</el-button>
+                  </el-col>
+                </el-row>
+                <div v-if="getCurrentPlaybackMessage() && !canRenderBrowserVideo()" class="clip-analysis-notice">
+                  整场素材当前不可直接回看时，仍可手动输入开始与结束时间发起片段复盘。
+                </div>
+                <div class="clip-analysis-tip-list">
+                  <div class="clip-analysis-tip-item">建议优先选择 <strong>10–60 秒</strong> 的活球片段。</div>
+                  <div class="clip-analysis-tip-item">若目标是回合复盘，优先挑选快攻、传切、挡拆、投篮终结、攻防转换等连续片段。</div>
+                </div>
+              </div>
+
+              <div class="clip-analysis-list" v-loading="clipAnalysisLoading">
+                <div class="clip-list-header">
+                  <div class="analysis-section-title">片段复盘列表</div>
+                  <div class="clip-list-hint">优先查看“有效片段”，再结合“结果较少”片段做人工回看判断。</div>
+                </div>
+                <div v-if="!clipAnalysisList.length" class="clip-analysis-empty">
+                  暂无片段复盘记录，可先选择一个关键回合开始回合分析。
+                </div>
+                <div v-else class="clip-analysis-items">
+                  <button
+                    v-for="clip in clipAnalysisList"
+                    :key="clip.id"
+                    type="button"
+                    class="clip-analysis-item"
+                    @click="viewClipAnalysisDetail(clip.id)">
+                    <div class="clip-analysis-item-title">
+                      回合 {{ clip.start_time }}s - {{ clip.end_time }}s
+                    </div>
+                    <div class="clip-analysis-item-focus">{{ getClipFocusLabel(clip) }}</div>
+                    <div class="clip-analysis-item-meta">
+                      <el-tag size="small" :type="getClipStatusTagType(clip.status)">{{ clip.status_display || clip.status }}</el-tag>
+                      <span>{{ clip.duration }} 秒</span>
+                      <span>动作 {{ getClipActionCount(clip) }}</span>
+                      <span>战术 {{ getClipTacticCount(clip) }}</span>
+                    </div>
+                    <div class="clip-analysis-item-meta clip-analysis-item-meta-secondary">
+                      <el-tag size="small" effect="plain" :type="getClipValidityTagType(clip)">
+                        {{ getClipValidityLabel(clip) }}
+                      </el-tag>
+                      <span>{{ getClipSummaryLine(clip) }}</span>
+                    </div>
+                    <div class="clip-analysis-item-action">点击查看回合分析</div>
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="selectedClipAnalysis" class="clip-analysis-detail">
+                <el-divider>回合分析</el-divider>
+                <div class="clip-analysis-detail-header">
+                  <div>
+                    <strong>{{ selectedClipAnalysis.start_time }}s - {{ selectedClipAnalysis.end_time }}s</strong>
+                    <span class="clip-detail-subtext">（{{ selectedClipAnalysis.duration }} 秒）</span>
+                  </div>
+                  <el-tag :type="getClipStatusTagType(selectedClipAnalysis.status)">
+                    {{ selectedClipAnalysis.status_display || selectedClipAnalysis.status }}
+                  </el-tag>
+                </div>
+
+                <div v-if="selectedClipAnalysis.failure_reason" class="clip-analysis-error">
+                  {{ selectedClipAnalysis.failure_reason }}
+                </div>
+
+                <video
+                  v-if="canRenderClipVideo()"
+                  ref="clipVideo"
+                  class="analysis-video-player"
+                  controls
+                  preload="metadata"
+                  :src="getSelectedClipVideoUrl()"
+                  @loadedmetadata="handleClipVideoMetadataLoaded">
+                </video>
+                <div v-else class="video-empty-state">
+                    <div class="video-empty-title">当前片段暂不可播放</div>
+                  <div>{{ getSelectedClipPlaybackHint() }}</div>
+                </div>
+
+                <div v-if="selectedClipAnalysis.detection_results" class="clip-analysis-result-summary">
+                  <div class="analysis-section-title">回合分析</div>
+                  <el-row :gutter="12" class="clip-overview-grid">
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">回合状态：</span>
+                          <span class="value">{{ getClipValidityLabel(selectedClipAnalysis) }}</span>
+                        </div>
+                        <div class="clip-summary-note">{{ getClipSummaryLine(selectedClipAnalysis) }}</div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">动作数量：</span>
+                          <span class="value">{{ getClipActionCount(selectedClipAnalysis) }}</span>
+                        </div>
+                        <div class="clip-summary-note">{{ getSelectedClipActionSummaryLine() }}</div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">战术数量：</span>
+                          <span class="value">{{ getClipTacticCount(selectedClipAnalysis) }}</span>
+                        </div>
+                        <div class="clip-summary-note">{{ getSelectedClipTacticSummaryLine() }}</div>
+                      </el-card>
+                    </el-col>
+                  </el-row>
+
+                  <el-row :gutter="12">
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">持球推进：</span>
+                          <span class="value">{{ getSelectedClipMetricValue('ball_advances') }}</span>
+                        </div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">传球发起：</span>
+                          <span class="value">{{ getSelectedClipMetricValue('pass_initiations') }}</span>
+                        </div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">出手尝试：</span>
+                          <span class="value">{{ getSelectedClipMetricValue('shot_attempts') }}</span>
+                        </div>
+                      </el-card>
+                    </el-col>
+                  </el-row>
+
+                  <el-row :gutter="12" class="clip-insight-grid">
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">主要组织点：</span>
+                          <span class="value">{{ getSelectedClipHighlightName('top_playmaker') }}</span>
+                        </div>
+                        <div class="clip-summary-note">{{ getSelectedClipHighlightText('top_playmaker') }}</div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">主要终结点：</span>
+                          <span class="value">{{ getSelectedClipHighlightName('top_scorer') }}</span>
+                        </div>
+                        <div class="clip-summary-note">{{ getSelectedClipHighlightText('top_scorer') }}</div>
+                      </el-card>
+                    </el-col>
+                    <el-col :span="8">
+                      <el-card shadow="never">
+                        <div class="summary-item">
+                          <span class="label">快攻参与：</span>
+                          <span class="value">{{ getSelectedClipMetricValue('fast_break_involvement') }}</span>
+                        </div>
+                        <div class="clip-summary-note">{{ getSelectedClipFastBreakHint() }}</div>
+                      </el-card>
+                    </el-col>
+                  </el-row>
+
+                  <div v-if="getSelectedClipActionSummaryItems().length" class="clip-explanation-section">
+                    <div class="analysis-section-title">关键动作</div>
+                    <div class="clip-tag-list">
+                      <div
+                        v-for="item in getSelectedClipActionSummaryItems()"
+                        :key="`action-${item.key}`"
+                        class="clip-tag-item">
+                        <span class="clip-tag-label">{{ item.label }}</span>
+                        <span class="clip-tag-value">{{ item.value }}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="getSelectedClipTacticSummaryItems().length" class="clip-explanation-section">
+                    <div class="analysis-section-title">战术摘要</div>
+                    <div class="clip-tag-list">
+                      <div
+                        v-for="item in getSelectedClipTacticSummaryItems()"
+                        :key="`tactic-summary-${item.key}`"
+                        class="clip-tag-item">
+                        <span class="clip-tag-label">{{ item.label }}</span>
+                        <span class="clip-tag-value">{{ item.value }}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="getSelectedClipRoleReasons().length" class="clip-explanation-section">
+                    <div class="analysis-section-title">角色判断</div>
+                    <div class="clip-bullet-list">
+                      <div
+                        v-for="item in getSelectedClipRoleReasons()"
+                        :key="`role-${item.key}`"
+                        class="clip-bullet-item">
+                        {{ item.text }}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="getSelectedClipTacticExplanations().length" class="clip-explanation-section">
+                    <div class="analysis-section-title">战术解释</div>
+                    <div class="clip-bullet-list">
+                      <div
+                        v-for="item in getSelectedClipTacticExplanations()"
+                        :key="`tactic-${item.key}`"
+                        class="clip-bullet-item">
+                        {{ item.text }}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="getSelectedClipAdvice().length" class="clip-explanation-section">
+                    <div class="analysis-section-title">AI 辅助建议</div>
+                    <div class="clip-bullet-list">
+                      <div
+                        v-for="(item, index) in getSelectedClipAdvice()"
+                        :key="`advice-${index}`"
+                        class="clip-bullet-item">
+                        {{ item }}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="getSelectedClipEventTimeline().length" class="clip-timeline-section">
+                    <div class="analysis-section-title">关键事件</div>
+                    <div class="event-timeline-list">
+                      <button
+                        v-for="event in getSelectedClipEventTimeline()"
+                        :key="`clip-${event.kind}-${event.event_type}-${event.time_label}`"
+                        type="button"
+                        class="event-timeline-item"
+                        :disabled="!canSeekToClipEvent(event)"
+                        @click="seekToClipEvent(event)">
+                        <div class="event-timeline-main">
+                          <div class="event-timeline-title">
+                            <el-tag :type="getEventTagType(event.kind)" size="small">
+                              {{ event.kind === 'tactic' ? '战术' : '动作' }}
+                            </el-tag>
+                            <span>{{ event.label }}</span>
+                          </div>
+                          <div class="event-timeline-desc">{{ event.description }}</div>
+                        </div>
+                        <div class="event-timeline-meta">
+                          <div class="event-timeline-time">{{ event.time_label }}</div>
+                          <div class="event-timeline-seek">
+                            {{ canSeekToClipEvent(event) ? '跳转回看' : '无法回看' }}
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </el-card>
+          </div>
+
           <div class="analysis-overview-section">
             <el-card>
               <template #header>
@@ -295,154 +602,6 @@
               </el-row>
             </el-card>
           </div>
-
-          <div class="clip-analysis-section">
-            <el-card>
-              <template #header>
-                <div class="clip-analysis-header">
-                  <span>片段分析</span>
-                  <span class="clip-analysis-hint">
-                    整场视频更适合作为素材使用，建议选择 15 到 60 秒关键片段进行 AI 辅助复盘。
-                  </span>
-                </div>
-              </template>
-
-              <div class="clip-analysis-form">
-                <el-row :gutter="12">
-                  <el-col :span="6">
-                    <el-input-number v-model="clipForm.start_time" :min="0" :step="1" label="开始秒数" style="width: 100%" />
-                  </el-col>
-                  <el-col :span="6">
-                    <el-input-number v-model="clipForm.end_time" :min="0" :step="1" label="结束秒数" style="width: 100%" />
-                  </el-col>
-                  <el-col :span="4">
-                    <div class="clip-duration-display">
-                      片段时长：{{ Math.max(0, Number(clipForm.end_time || 0) - Number(clipForm.start_time || 0)) }} 秒
-                    </div>
-                  </el-col>
-                  <el-col :span="8" class="clip-form-actions">
-                    <el-button size="small" @click="setCurrentTimeAsClipStart">当前时间设为开始</el-button>
-                    <el-button size="small" @click="setCurrentTimeAsClipEnd">当前时间设为结束</el-button>
-                    <el-button type="primary" :loading="clipSubmitting" @click="analyzeCurrentClip">分析该片段</el-button>
-                  </el-col>
-                </el-row>
-                <div v-if="getCurrentPlaybackMessage() && !canRenderBrowserVideo()" class="clip-analysis-notice">
-                  整场视频较大或格式复杂，建议直接输入片段时间进行分析。
-                </div>
-              </div>
-
-              <div class="clip-analysis-list" v-loading="clipAnalysisLoading">
-                <div v-if="!clipAnalysisList.length" class="clip-analysis-empty">
-                  暂无片段分析记录
-                </div>
-                <div v-else class="clip-analysis-items">
-                  <button
-                    v-for="clip in clipAnalysisList"
-                    :key="clip.id"
-                    type="button"
-                    class="clip-analysis-item"
-                    @click="viewClipAnalysisDetail(clip.id)">
-                    <div class="clip-analysis-item-title">
-                      片段 {{ clip.start_time }}s - {{ clip.end_time }}s
-                    </div>
-                    <div class="clip-analysis-item-meta">
-                      <el-tag size="small" :type="getClipStatusTagType(clip.status)">{{ clip.status_display || clip.status }}</el-tag>
-                      <span>{{ clip.duration }} 秒</span>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              <div v-if="selectedClipAnalysis" class="clip-analysis-detail">
-                <el-divider>AI 辅助复盘</el-divider>
-                <div class="clip-analysis-detail-header">
-                  <div>
-                    <strong>{{ selectedClipAnalysis.start_time }}s - {{ selectedClipAnalysis.end_time }}s</strong>
-                    <span class="clip-detail-subtext">（{{ selectedClipAnalysis.duration }} 秒）</span>
-                  </div>
-                  <el-tag :type="getClipStatusTagType(selectedClipAnalysis.status)">
-                    {{ selectedClipAnalysis.status_display || selectedClipAnalysis.status }}
-                  </el-tag>
-                </div>
-
-                <div v-if="selectedClipAnalysis.failure_reason" class="clip-analysis-error">
-                  {{ selectedClipAnalysis.failure_reason }}
-                </div>
-
-                <video
-                  v-if="canRenderClipVideo()"
-                  ref="clipVideo"
-                  class="analysis-video-player"
-                  controls
-                  preload="metadata"
-                  :src="getSelectedClipVideoUrl()"
-                  @loadedmetadata="handleClipVideoMetadataLoaded">
-                </video>
-                <div v-else class="video-empty-state">
-                    <div class="video-empty-title">当前片段暂不可播放</div>
-                  <div>{{ getSelectedClipPlaybackHint() }}</div>
-                </div>
-
-                <div v-if="selectedClipAnalysis.detection_results" class="clip-analysis-result-summary">
-                  <el-row :gutter="12">
-                    <el-col :span="8">
-                      <el-card shadow="never">
-                        <div class="summary-item">
-                          <span class="label">动作数：</span>
-                          <span class="value">{{ selectedClipAnalysis.detection_results.action_count || 0 }}</span>
-                        </div>
-                      </el-card>
-                    </el-col>
-                    <el-col :span="8">
-                      <el-card shadow="never">
-                        <div class="summary-item">
-                          <span class="label">球员数：</span>
-                          <span class="value">{{ selectedClipAnalysis.detection_results.player_count || 0 }}</span>
-                        </div>
-                      </el-card>
-                    </el-col>
-                    <el-col :span="8">
-                      <el-card shadow="never">
-                        <div class="summary-item">
-                          <span class="label">结果说明：</span>
-                          <span class="value">短片段分析结果仅代表该片段</span>
-                        </div>
-                      </el-card>
-                    </el-col>
-                  </el-row>
-
-                  <div v-if="getSelectedClipEventTimeline().length" class="clip-timeline-section">
-                    <div class="analysis-section-title">片段事件时间轴</div>
-                    <div class="event-timeline-list">
-                      <button
-                        v-for="event in getSelectedClipEventTimeline()"
-                        :key="`clip-${event.kind}-${event.event_type}-${event.time_label}`"
-                        type="button"
-                        class="event-timeline-item"
-                        :disabled="!canSeekToClipEvent(event)"
-                        @click="seekToClipEvent(event)">
-                        <div class="event-timeline-main">
-                          <div class="event-timeline-title">
-                            <el-tag :type="getEventTagType(event.kind)" size="small">
-                              {{ event.kind === 'tactic' ? '战术' : '动作' }}
-                            </el-tag>
-                            <span>{{ event.label }}</span>
-                          </div>
-                          <div class="event-timeline-desc">{{ event.description }}</div>
-                        </div>
-                        <div class="event-timeline-meta">
-                          <div class="event-timeline-time">{{ event.time_label }}</div>
-                          <div class="event-timeline-seek">
-                            {{ canSeekToClipEvent(event) ? '跳转回看' : '无法回看' }}
-                          </div>
-                        </div>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </el-card>
-          </div>
         </div>
         
         <div class="no-results" v-if="!currentAnalysis">
@@ -453,9 +612,6 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="resultsDialogVisible = false">关闭</el-button>
-          <el-button type="primary" @click="exportResults" v-if="currentAnalysis?.detection_results">
-            导出报告
-          </el-button>
         </span>
       </template>
     </el-dialog>
@@ -575,8 +731,8 @@ export default {
           }
         })
       } catch (error) {
-        console.error('加载分析记录失败:', error)
-        this.$message.error('加载分析记录失败')
+        console.error('加载素材记录失败:', error)
+        this.$message.error('加载素材记录失败')
       } finally {
         this.loading = false
       }
@@ -701,15 +857,15 @@ export default {
           start_time: Number(this.clipForm.start_time),
           end_time: Number(this.clipForm.end_time)
         })
-        this.$message.success(response.message || '片段分析任务已启动')
+        this.$message.success(response.message || '回合分析任务已启动')
         await this.loadClipAnalysisList()
         if (response.clip_analysis_id) {
           await this.viewClipAnalysisDetail(response.clip_analysis_id)
           this.startClipPolling(response.clip_analysis_id)
         }
       } catch (error) {
-        console.error('创建片段分析失败:', error)
-        this.$message.error(error.message || '创建片段分析失败')
+        console.error('创建片段复盘失败:', error)
+        this.$message.error(error.message || '创建片段复盘失败')
       } finally {
         this.clipSubmitting = false
       }
@@ -948,7 +1104,7 @@ export default {
 
     exportResults() {
       // 这里可以实现导出功能
-      this.$message.info('导出功能开发中...')
+      this.$message.info('当前页面以片段复盘为主，整场导出功能暂未开放。')
     },
     
     refreshList() {
@@ -1126,8 +1282,213 @@ export default {
       return '当前片段视频不可播放，请检查片段生成状态。'
     },
 
+    getCurrentClipDuration() {
+      return Math.max(0, Number(this.clipForm.end_time || 0) - Number(this.clipForm.start_time || 0))
+    },
+
     getSelectedClipEventTimeline() {
       return this.selectedClipAnalysis?.detection_results?.event_timeline || []
+    },
+
+    getClipDetectionResults(clip) {
+      return clip?.detection_results || {}
+    },
+
+    getClipActionCount(clip) {
+      return Number(this.getClipDetectionResults(clip).action_count || 0)
+    },
+
+    getClipTacticCount(clip) {
+      const result = this.getClipDetectionResults(clip)
+      const tacticMap = result.tactics_recognized || {}
+      const directCount = Object.values(tacticMap).reduce((sum, value) => sum + Number(value || 0), 0)
+      if (directCount > 0) return directCount
+      return (result.event_timeline || []).filter(event => event.kind === 'tactic').length
+    },
+
+    isEffectiveClip(clip) {
+      if (clip?.status !== 'completed') return false
+      return this.getClipActionCount(clip) > 0 || this.getClipTacticCount(clip) > 0
+    },
+
+    getClipValidityLabel(clip) {
+      if (clip?.status === 'failed') return '分析失败'
+      if (clip?.status === 'processing' || clip?.status === 'pending') return '分析中'
+      return this.isEffectiveClip(clip) ? '有效片段' : '结果较少'
+    },
+
+    getClipValidityTagType(clip) {
+      if (clip?.status === 'failed') return 'danger'
+      if (clip?.status === 'processing' || clip?.status === 'pending') return 'warning'
+      return this.isEffectiveClip(clip) ? 'success' : 'info'
+    },
+
+    getClipSummaryLine(clip) {
+      if (clip?.status === 'failed') {
+        return clip.failure_reason || '片段分析未完成'
+      }
+      if (clip?.status === 'processing' || clip?.status === 'pending') {
+        return '系统正在生成回合分析结果'
+      }
+      if (this.isEffectiveClip(clip)) {
+        return '可用于回合分析与关键事件复盘'
+      }
+      return '可回看片段，但当前识别结果较少'
+    },
+
+    getClipFocusLabel(clip) {
+      if (clip?.status === 'failed') return '片段分析失败'
+      if (clip?.status === 'processing' || clip?.status === 'pending') return '正在生成回合分析'
+      if (this.getClipTacticCount(clip) > 0) return '已识别关键战术线索'
+      if (this.getClipActionCount(clip) > 0) return '已识别关键动作事件'
+      return '可回看但识别结果较少'
+    },
+
+    getSelectedClipDetectionResults() {
+      return this.selectedClipAnalysis?.detection_results || {}
+    },
+
+    getSelectedClipActionMap() {
+      return this.getSelectedClipDetectionResults().actions_recognized || {}
+    },
+
+    getSelectedClipTacticMap() {
+      return this.getSelectedClipDetectionResults().tactics_recognized || {}
+    },
+
+    getSelectedClipPlayerStats() {
+      const playerStats = this.getSelectedClipDetectionResults().player_stats
+      return Array.isArray(playerStats) ? playerStats : []
+    },
+
+    getSelectedClipMetricValue(key) {
+      const total = this.getSelectedClipPlayerStats()
+        .reduce((sum, player) => sum + Number(player?.[key] || 0), 0)
+      return total
+    },
+
+    getSelectedClipHighlight(field) {
+      return this.getSelectedClipDetectionResults().player_highlights?.[field] || {}
+    },
+
+    getSelectedClipHighlightName(field) {
+      const item = this.getSelectedClipHighlight(field)
+      return item?.name || '--'
+    },
+
+    getSelectedClipHighlightText(field) {
+      const item = this.getSelectedClipHighlight(field)
+      if (!item?.name) {
+        if (field === 'top_playmaker') return '当前片段中暂未形成明确的组织核心。'
+        if (field === 'top_scorer') return '当前片段中暂未形成明确的终结点。'
+        return '当前片段暂无明确角色亮点。'
+      }
+
+      const metricMap = {
+        pass_initiations: '次传球发起',
+        assists: '次助攻',
+        field_goal_attempted: '次出手尝试',
+        points: '分',
+        ball_advances: '次持球推进',
+      }
+      const metricLabel = metricMap[item.metric] || item.metric || '项贡献'
+      return `${item.name}贡献 ${item.value ?? 0} ${metricLabel}`
+    },
+
+    getSelectedClipFastBreakHint() {
+      const count = this.getSelectedClipMetricValue('fast_break_involvement')
+      if (count > 0) {
+        return '该片段中存在较明显的快攻或攻防转换参与。'
+      }
+      return '当前片段未形成明显的快攻参与迹象。'
+    },
+
+    getSelectedClipActionSummaryItems() {
+      const actionMap = this.getSelectedClipActionMap()
+      const labelMap = {
+        dribbling: '持球推进',
+        passing: '传球发起',
+        shooting: '出手尝试',
+        rebounding: '篮板参与',
+        stealing: '抢断参与',
+        blocking: '封盖参与'
+      }
+
+      return Object.entries(actionMap)
+        .map(([key, value]) => ({
+          key,
+          label: labelMap[key] || key,
+          value: Number(value || 0)
+        }))
+        .filter(item => item.value > 0)
+    },
+
+    getSelectedClipActionSummaryLine() {
+      const items = this.getSelectedClipActionSummaryItems()
+      if (!items.length) return '当前片段动作识别结果较少，建议优先查看关键事件时间轴。'
+      return `已识别 ${items.map(item => `${item.label}${item.value}次`).join('、')}。`
+    },
+
+    getSelectedClipTacticSummaryItems() {
+      const tacticMap = this.getSelectedClipTacticMap()
+      const labelMap = {
+        fast_break: '快攻',
+        pick_and_roll: '挡拆',
+        zone_defense: '区域联防',
+        isolation: '单打',
+        man_to_man: '人盯人'
+      }
+
+      return Object.entries(tacticMap)
+        .map(([key, value]) => ({
+          key,
+          label: labelMap[key] || key,
+          value: Number(value || 0)
+        }))
+        .filter(item => item.value > 0)
+    },
+
+    getSelectedClipTacticSummaryLine() {
+      const items = this.getSelectedClipTacticSummaryItems()
+      if (!items.length) return '当前片段暂未形成明确战术识别，可结合动作时间轴和视频回看判断。'
+      return `当前片段识别到 ${items.map(item => `${item.label}${item.value}次`).join('、')}。`
+    },
+
+    getSelectedClipRoleReasons() {
+      const items = this.getSelectedClipDetectionResults().analysis_explanations?.player_role_reasons
+      if (!Array.isArray(items)) return []
+      return items
+        .map((item, index) => {
+          if (typeof item === 'string') {
+            return { key: `text-${index}`, text: item }
+          }
+          return {
+            key: item?.key || item?.role || `role-${index}`,
+            text: item?.text || item?.reason || item?.description || ''
+          }
+        })
+        .filter(item => item.text)
+    },
+
+    getSelectedClipTacticExplanations() {
+      const items = this.getSelectedClipDetectionResults().analysis_explanations?.tactic_reasons
+      if (!Array.isArray(items)) return []
+      return items
+        .map((item, index) => {
+          if (typeof item === 'string') {
+            return { key: `text-${index}`, text: item }
+          }
+          return {
+            key: item?.key || item?.type || `item-${index}`,
+            text: item?.text || item?.reason || item?.description || ''
+          }
+        })
+        .filter(item => item.text)
+    },
+
+    getSelectedClipAdvice() {
+      const advice = this.getSelectedClipDetectionResults().analysis_summary?.recommendations
+      return Array.isArray(advice) ? advice : []
     },
 
     getClipStatusTagType(status) {
@@ -1520,6 +1881,19 @@ export default {
   flex-wrap: wrap;
 }
 
+.clip-analysis-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 4px;
+}
+
+.clip-analysis-subtitle {
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.6;
+}
+
 .clip-analysis-hint {
   font-size: 12px;
   color: #909399;
@@ -1527,6 +1901,60 @@ export default {
 
 .clip-analysis-form {
   margin-bottom: 16px;
+}
+
+.clip-workflow-banner {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #f5f9ff 0%, #eef5ff 100%);
+  border: 1px solid #dce8ff;
+}
+
+.clip-workflow-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 6px;
+}
+
+.clip-workflow-text {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #606266;
+}
+
+.clip-guidance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.clip-guidance-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f7f9fc;
+  border: 1px solid #e8edf5;
+}
+
+.clip-guidance-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 6px;
+}
+
+.clip-guidance-text {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #606266;
+}
+
+.clip-field-label {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #909399;
 }
 
 .clip-form-actions {
@@ -1537,9 +1965,15 @@ export default {
 }
 
 .clip-duration-display {
-  line-height: 32px;
   color: #606266;
   font-size: 13px;
+  min-height: 32px;
+}
+
+.clip-duration-value {
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
 }
 
 .clip-analysis-notice {
@@ -1551,8 +1985,31 @@ export default {
   font-size: 13px;
 }
 
+.clip-analysis-tip-list {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.clip-analysis-tip-item {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #606266;
+}
+
 .clip-analysis-list {
   margin-top: 12px;
+}
+
+.clip-list-header {
+  margin-bottom: 10px;
+}
+
+.clip-list-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #909399;
 }
 
 .clip-analysis-empty {
@@ -1578,6 +2035,12 @@ export default {
 .clip-analysis-item-title {
   font-weight: 600;
   color: #303133;
+  margin-bottom: 6px;
+}
+
+.clip-analysis-item-focus {
+  font-size: 12px;
+  color: #409eff;
   margin-bottom: 8px;
 }
 
@@ -1587,6 +2050,19 @@ export default {
   align-items: center;
   font-size: 12px;
   color: #909399;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.clip-analysis-item-meta-secondary {
+  margin-top: 8px;
+  justify-content: flex-start;
+}
+
+.clip-analysis-item-action {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #67c23a;
 }
 
 .clip-analysis-detail {
@@ -1618,6 +2094,66 @@ export default {
 
 .clip-analysis-result-summary {
   margin-top: 16px;
+}
+
+.clip-overview-grid {
+  margin-bottom: 12px;
+}
+
+.clip-insight-grid {
+  margin-top: 12px;
+}
+
+.clip-summary-note {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #606266;
+}
+
+.clip-explanation-section {
+  margin-top: 16px;
+}
+
+.clip-bullet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.clip-bullet-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f7f9fc;
+  color: #606266;
+  line-height: 1.7;
+  font-size: 13px;
+}
+
+.clip-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.clip-tag-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: #f4f8ff;
+  color: #303133;
+  font-size: 13px;
+}
+
+.clip-tag-label {
+  color: #606266;
+}
+
+.clip-tag-value {
+  font-weight: 600;
+  color: #409eff;
 }
 
 .clip-timeline-section {
@@ -1976,6 +2512,7 @@ export default {
 @media (max-width: 768px) {
   .video-analysis-page {
     padding: 14px;
+    overflow-x: auto;
   }
 
   .page-header {
@@ -1988,6 +2525,15 @@ export default {
 
   .subtitle {
     font-size: 13px;
+  }
+
+  .content-container,
+  .results-content {
+    min-width: 320px;
+  }
+
+  .analysis-list {
+    overflow-x: auto;
   }
 
   .video-section-header,
