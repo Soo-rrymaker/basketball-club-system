@@ -39,7 +39,8 @@ class BasketballAnalyzer:
             'detector': {
                 'model_path': 'yolov8n.pt',
                 'confidence_threshold': 0.5,
-                'device': 'cpu'
+                'device': 'cpu',
+                'enable_ball_candidate_compensation': True
             },
             'tracker': {
                 'max_age': 30,
@@ -85,6 +86,8 @@ class BasketballAnalyzer:
         self.all_tracks = []      # List[Track]
         self.all_actions = []     # List[BasketballAction]
         self.all_tactics = []     # List[BasketballTactic]
+        self.ball_detection_summary = {}
+        self.possession_summary = {}
         self.statistics = {}      # 统计信息
         
         # 分析状态
@@ -117,7 +120,8 @@ class BasketballAnalyzer:
         self.detector = YOLODetector(
             model_path=detector_config['model_path'],
             confidence_threshold=detector_config['confidence_threshold'],
-            device=detector_config['device']
+            device=detector_config['device'],
+            enable_ball_candidate_compensation=detector_config.get('enable_ball_candidate_compensation', True),
         )
         
         # 初始化跟踪器
@@ -667,6 +671,12 @@ class BasketballAnalyzer:
                 for participant in (action.participants or [])
             }
         )
+        possession_summary = (
+            self.behavior_recognizer.get_possession_summary()
+            if self.behavior_recognizer and hasattr(self.behavior_recognizer, "get_possession_summary")
+            else {}
+        )
+        ball_detection_summary = self._build_ball_detection_summary(detection_stats, tracking_stats)
         
         # 战术统计
         tactic_stats = {
@@ -685,6 +695,8 @@ class BasketballAnalyzer:
             'tracking_stats': tracking_stats,
             'action_stats': action_stats,
             'tactic_stats': tactic_stats,
+            'ball_detection_summary': ball_detection_summary,
+            'possession_summary': possession_summary,
             'player_summaries': self._build_enriched_track_results(player_tracks),
             'analysis_time': datetime.now().isoformat(),
             'total_frames_processed': len(self.all_detections),
@@ -694,6 +706,34 @@ class BasketballAnalyzer:
         }
         
         self.statistics = total_stats
+        self.ball_detection_summary = ball_detection_summary
+        self.possession_summary = possession_summary
+
+    def _build_ball_detection_summary(self, detection_stats: Dict, tracking_stats: Dict) -> Dict:
+        model_count = int(detection_stats.get('model_ball_detections', 0) or 0)
+        rule_count = int(detection_stats.get('rule_ball_detections', 0) or 0)
+        total_ball_detections = int(detection_stats.get('ball_detections', 0) or 0)
+        stable_ball_tracks = int(tracking_stats.get('ball_tracks', 0) or 0)
+
+        if model_count and rule_count:
+            source_mix = 'model+rule'
+        elif rule_count:
+            source_mix = 'rule'
+        elif model_count:
+            source_mix = 'model'
+        else:
+            source_mix = 'none'
+
+        return {
+            'model_detections': model_count,
+            'rule_detections': rule_count,
+            'candidate_frames': total_ball_detections,
+            'stable_ball_tracks': stable_ball_tracks,
+            'average_candidate_confidence': round(float(detection_stats.get('average_ball_confidence', 0.0) or 0.0), 4),
+            'source_mix': source_mix,
+            'ball_detected_by_model': model_count > 0,
+            'ball_detected_by_rule': rule_count > 0,
+        }
 
     def get_runtime_metadata(self) -> Dict:
         """返回任务层可复用的轻量运行元数据。"""
@@ -727,6 +767,8 @@ class BasketballAnalyzer:
                 'ball_tracks': tracking_stats.get('ball_tracks', 0),
                 'active_tracks': tracking_stats.get('active_tracks', 0),
             },
+            'ball_detection_summary': self.ball_detection_summary or {},
+            'possession_summary': self.possession_summary or {},
             'actions': {
                 'total_actions': action_stats.get('total_actions', len(self.all_actions)),
                 'unique_player_count': action_stats.get('unique_player_count', 0),
@@ -878,6 +920,8 @@ class BasketballAnalyzer:
             'statistics': self.statistics,
             'tracks': self._build_enriched_track_results(player_tracks),
             'ball_tracks': [track.to_dict() for track in ball_tracks],
+            'ball_detection_summary': self.ball_detection_summary or (self.statistics.get('ball_detection_summary') if isinstance(self.statistics, dict) else {}),
+            'possession_summary': self.possession_summary or (self.statistics.get('possession_summary') if isinstance(self.statistics, dict) else {}),
             'actions': [action.to_dict() for action in self.all_actions],
             'tactics': [tactic.to_dict() for tactic in self.all_tactics],
             'is_analyzed': self.is_analyzed,

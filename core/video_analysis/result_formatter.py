@@ -30,6 +30,24 @@ def build_default_result() -> Dict[str, Any]:
         "action_events": [],
         "tactic_events": [],
         "event_timeline": [],
+        "ball_detection_summary": {
+            "model_detections": 0,
+            "rule_detections": 0,
+            "candidate_frames": 0,
+            "stable_ball_tracks": 0,
+            "average_candidate_confidence": 0.0,
+            "source_mix": "none",
+            "ball_detected_by_model": False,
+            "ball_detected_by_rule": False,
+        },
+        "possession_summary": {
+            "handlers": [],
+            "primary_handler": {},
+            "handler_changes": 0,
+            "supports_passing": False,
+            "supports_dribbling": False,
+            "supports_shooting": False,
+        },
         "analysis_explanations": {
             "tactic_reasons": [],
             "player_role_reasons": [],
@@ -85,6 +103,55 @@ def build_default_result() -> Dict[str, Any]:
     }
 
 
+def build_ball_detection_summary(
+    analysis_results: Dict[str, Any],
+    statistics: Dict[str, Any],
+    runtime_metadata: Dict[str, Any],
+) -> Dict[str, Any]:
+    default_summary = build_default_result()["ball_detection_summary"]
+    analysis_summary = analysis_results.get("ball_detection_summary") or {}
+    statistics_summary = statistics.get("ball_detection_summary") or {}
+    runtime_summary = runtime_metadata.get("ball_detection_summary") or {}
+    merged = {
+        **default_summary,
+        **statistics_summary,
+        **runtime_summary,
+        **analysis_summary,
+    }
+    merged["model_detections"] = _safe_int(merged.get("model_detections"))
+    merged["rule_detections"] = _safe_int(merged.get("rule_detections"))
+    merged["candidate_frames"] = _safe_int(merged.get("candidate_frames") or merged.get("ball_detections"))
+    merged["stable_ball_tracks"] = _safe_int(merged.get("stable_ball_tracks"))
+    merged["average_candidate_confidence"] = round(_safe_float(merged.get("average_candidate_confidence")), 4)
+    merged["source_mix"] = merged.get("source_mix") or "none"
+    merged["ball_detected_by_model"] = bool(merged.get("ball_detected_by_model") or merged["model_detections"] > 0)
+    merged["ball_detected_by_rule"] = bool(merged.get("ball_detected_by_rule") or merged["rule_detections"] > 0)
+    return merged
+
+
+def build_possession_summary(
+    analysis_results: Dict[str, Any],
+    runtime_metadata: Dict[str, Any],
+) -> Dict[str, Any]:
+    default_summary = build_default_result()["possession_summary"]
+    analysis_summary = analysis_results.get("possession_summary") or {}
+    runtime_summary = runtime_metadata.get("possession_summary") or {}
+    merged = {
+        **default_summary,
+        **runtime_summary,
+        **analysis_summary,
+    }
+    handlers = merged.get("handlers")
+    merged["handlers"] = handlers if isinstance(handlers, list) else []
+    primary_handler = merged.get("primary_handler")
+    merged["primary_handler"] = primary_handler if isinstance(primary_handler, dict) else {}
+    merged["handler_changes"] = _safe_int(merged.get("handler_changes"))
+    merged["supports_passing"] = bool(merged.get("supports_passing"))
+    merged["supports_dribbling"] = bool(merged.get("supports_dribbling"))
+    merged["supports_shooting"] = bool(merged.get("supports_shooting"))
+    return merged
+
+
 def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None) -> Dict[str, Any]:
     """
     将真实分析结果映射为当前前端所需结构。
@@ -124,6 +191,15 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     )
     action_events = format_action_events(actions, video_info)
     tactic_events = format_tactic_events(tactics, video_info)
+    ball_detection_summary = build_ball_detection_summary(
+        analysis_results=analysis_results,
+        statistics=statistics,
+        runtime_metadata=runtime_metadata,
+    )
+    possession_summary = build_possession_summary(
+        analysis_results=analysis_results,
+        runtime_metadata=runtime_metadata,
+    )
     analysis_explanations = build_analysis_explanations(
         player_stats=player_stats,
         actions_recognized=actions_recognized,
@@ -148,6 +224,8 @@ def format_analysis_result(analysis_results: Dict[str, Any], video_analysis=None
     result["action_events"] = action_events
     result["tactic_events"] = tactic_events
     result["event_timeline"] = build_event_timeline(action_events, tactic_events)
+    result["ball_detection_summary"] = ball_detection_summary
+    result["possession_summary"] = possession_summary
     result["analysis_explanations"] = analysis_explanations
     result["analysis_summary"] = analysis_summary
     result["team_comparison"] = team_comparison
@@ -1391,6 +1469,8 @@ def build_analysis_diagnostics(
     runtime_tracking = runtime_metadata.get("tracking") or {}
     runtime_actions = runtime_metadata.get("actions") or {}
     runtime_tactics = runtime_metadata.get("tactics") or {}
+    runtime_ball_summary = runtime_metadata.get("ball_detection_summary") or {}
+    runtime_possession_summary = runtime_metadata.get("possession_summary") or {}
 
     total_frames = _safe_int(video_info.get("frame_count"))
     processed_frames = _safe_int(
@@ -1406,7 +1486,9 @@ def build_analysis_diagnostics(
         runtime_detection.get("player_detections") or detection_stats.get("player_detections")
     )
     ball_detections = _safe_int(
-        runtime_detection.get("ball_detections") or detection_stats.get("ball_detections")
+        runtime_detection.get("ball_detections")
+        or runtime_ball_summary.get("model_detections")
+        or detection_stats.get("ball_detections")
     )
     stable_tracks = _safe_int(
         runtime_tracking.get("player_tracks") or tracking_stats.get("player_tracks")
@@ -1451,6 +1533,8 @@ def build_analysis_diagnostics(
         action_candidates=action_candidates,
         tactic_candidates=tactic_candidates,
         event_count=len(event_timeline or []),
+        runtime_ball_summary=runtime_ball_summary,
+        runtime_possession_summary=runtime_possession_summary,
     )
 
     confidence_summary = build_confidence_summary(
@@ -1488,6 +1572,8 @@ def _build_low_value_reason(
     action_candidates: int,
     tactic_candidates: int,
     event_count: int,
+    runtime_ball_summary: Dict[str, Any],
+    runtime_possession_summary: Dict[str, Any],
 ) -> str:
     if clip_effectiveness.get("is_low_value_clip"):
         if action_candidates == 0 and tactic_candidates == 0:

@@ -181,6 +181,38 @@ class VideoAnalysisResultFormatterTests(SimpleTestCase):
         self.assertEqual(result["diagnostics"]["tactic_candidates"], 1)
         self.assertTrue(result["diagnostics"]["confidence_summary"]["summary"])
 
+    def test_format_analysis_result_surfaces_ball_detection_and_possession_summaries(self):
+        analysis_results = {
+            "runtime_metadata": {
+                "ball_detection_summary": {
+                    "model_detections": 2,
+                    "rule_detections": 3,
+                    "candidate_frames": 5,
+                    "stable_ball_tracks": 1,
+                    "average_candidate_confidence": 0.36,
+                    "source_mix": "model+rule",
+                },
+                "possession_summary": {
+                    "handlers": [
+                        {"player_id": 9, "start_frame": 10, "end_frame": 18, "confidence": 0.42}
+                    ],
+                    "primary_handler": {"player_id": 9, "confidence": 0.42},
+                    "handler_changes": 1,
+                    "supports_passing": True,
+                    "supports_dribbling": True,
+                    "supports_shooting": False,
+                },
+            }
+        }
+
+        result = format_analysis_result(analysis_results)
+
+        self.assertEqual(result["ball_detection_summary"]["model_detections"], 2)
+        self.assertEqual(result["ball_detection_summary"]["rule_detections"], 3)
+        self.assertEqual(result["ball_detection_summary"]["source_mix"], "model+rule")
+        self.assertEqual(result["possession_summary"]["handler_changes"], 1)
+        self.assertTrue(result["possession_summary"]["supports_passing"])
+
     def test_format_analysis_result_marks_empty_action_clip_as_low_value(self):
         analysis_results = {
             "video_info": {"duration": 20.0, "frame_count": 600},
@@ -1920,6 +1952,132 @@ class BehaviorRecognizerTests(SimpleTestCase):
         action_types = [action.action_type for action in actions]
 
         self.assertIn("dribble", action_types)
+
+    def test_behavior_recognizer_returns_empty_actions_without_ball_tracks(self):
+        recognizer = BehaviorRecognizer(court_width=600, court_height=400)
+        tracker = ByteTrackTracker()
+        tracker.tracks = {}
+
+        actions = recognizer.analyze_tracks(tracker, fps=30.0)
+
+        self.assertEqual(actions, [])
+        self.assertEqual(recognizer.get_possession_summary()["handlers"], [])
+
+    def test_behavior_recognizer_builds_possession_summary_from_rule_candidates(self):
+        recognizer = BehaviorRecognizer(court_width=600, court_height=400)
+        player = Track(
+            track_id=9,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((100, 100, 160, 240), 0.9, 0, "person", frame_index=10),
+                Detection((104, 100, 164, 240), 0.9, 0, "person", frame_index=14),
+            ],
+            start_frame=10,
+            end_frame=14,
+        )
+        ball_track = Track(
+            track_id=20,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((118, 132, 130, 144), 0.28, 32, "sports ball", frame_index=10, source="rule"),
+                Detection((120, 134, 132, 146), 0.3, 32, "sports ball", frame_index=14, source="rule"),
+            ],
+            start_frame=10,
+            end_frame=14,
+        )
+        tracker = ByteTrackTracker()
+        tracker.tracks = {9: player, 20: ball_track}
+
+        recognizer.analyze_tracks(tracker, fps=30.0)
+        summary = recognizer.get_possession_summary()
+
+        self.assertTrue(summary["handlers"])
+        self.assertEqual(summary["primary_handler"]["player_id"], 9)
+        self.assertTrue(summary["supports_dribbling"])
+
+    def test_behavior_recognizer_detects_pass_from_handler_change(self):
+        recognizer = BehaviorRecognizer(court_width=600, court_height=400)
+        player_one = Track(
+            track_id=1,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((80, 160, 140, 300), 0.9, 0, "person", frame_index=10),
+            ],
+            start_frame=10,
+            end_frame=10,
+        )
+        player_two = Track(
+            track_id=2,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((240, 150, 300, 290), 0.9, 0, "person", frame_index=20),
+            ],
+            start_frame=20,
+            end_frame=20,
+        )
+        first_ball = Track(
+            track_id=30,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((104, 190, 116, 202), 0.3, 32, "sports ball", frame_index=10, source="rule"),
+            ],
+            start_frame=10,
+            end_frame=10,
+        )
+        second_ball = Track(
+            track_id=31,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((264, 186, 276, 198), 0.3, 32, "sports ball", frame_index=20, source="rule"),
+            ],
+            start_frame=20,
+            end_frame=20,
+        )
+        tracker = ByteTrackTracker()
+        tracker.tracks = {1: player_one, 2: player_two, 30: first_ball, 31: second_ball}
+
+        actions = recognizer.analyze_tracks(tracker, fps=30.0)
+        passing = [action for action in actions if action.action_type == "pass"]
+
+        self.assertTrue(passing)
+        self.assertLessEqual(max(action.confidence for action in passing), 0.42)
+
+    def test_behavior_recognizer_does_not_overstate_low_confidence_ball_candidates(self):
+        recognizer = BehaviorRecognizer(court_width=600, court_height=400)
+        player = Track(
+            track_id=5,
+            class_id=0,
+            class_name="person",
+            detections=[
+                Detection((100, 120, 160, 260), 0.9, 0, "person", frame_index=10),
+                Detection((102, 122, 162, 262), 0.9, 0, "person", frame_index=14),
+            ],
+            start_frame=10,
+            end_frame=14,
+        )
+        ball_track = Track(
+            track_id=40,
+            class_id=32,
+            class_name="sports ball",
+            detections=[
+                Detection((150, 180, 162, 192), 0.12, 32, "sports ball", frame_index=10, source="rule"),
+                Detection((151, 181, 163, 193), 0.12, 32, "sports ball", frame_index=14, source="rule"),
+            ],
+            start_frame=10,
+            end_frame=14,
+        )
+        tracker = ByteTrackTracker()
+        tracker.tracks = {5: player, 40: ball_track}
+
+        actions = recognizer.analyze_tracks(tracker, fps=30.0)
+
+        self.assertFalse(any(action.confidence > 0.5 for action in actions))
 
 
 @override_settings(MEDIA_ROOT=tempfile.gettempdir())

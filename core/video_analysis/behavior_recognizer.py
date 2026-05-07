@@ -76,6 +76,14 @@ class BehaviorRecognizer:
         
         # 存储识别的动作
         self.actions: List[BasketballAction] = []
+        self.possession_summary: Dict = {
+            "handlers": [],
+            "primary_handler": {},
+            "handler_changes": 0,
+            "supports_passing": False,
+            "supports_dribbling": False,
+            "supports_shooting": False,
+        }
 
     def set_court_dimensions(self, court_width: int, court_height: int):
         """根据真实视频尺寸更新场地与篮筐参考位置。"""
@@ -105,6 +113,14 @@ class BehaviorRecognizer:
             List[BasketballAction]: 识别的动作列表
         """
         self.actions.clear()
+        self.possession_summary = {
+            "handlers": [],
+            "primary_handler": {},
+            "handler_changes": 0,
+            "supports_passing": False,
+            "supports_dribbling": False,
+            "supports_shooting": False,
+        }
         
         # 获取球员和篮球轨迹
         player_tracks = tracker.get_player_tracks(include_inactive=True)
@@ -113,6 +129,9 @@ class BehaviorRecognizer:
         if not ball_tracks:
             logger.warning("未检测到篮球轨迹")
             return []
+        
+        possession_segments = self._build_possession_segments(player_tracks, ball_tracks)
+        self.possession_summary = self._build_possession_summary(possession_segments)
         
         # 识别各种动作
         self._detect_passes(player_tracks, ball_tracks, fps)
@@ -127,6 +146,7 @@ class BehaviorRecognizer:
                 logger.info(f"稀疏轨迹兜底推断出 {len(inferred_actions)} 个篮球动作")
         
         # 按开始帧排序
+        self._append_possession_based_actions(possession_segments)
         self.actions.sort(key=lambda a: a.start_frame)
         
         logger.info(f"识别到 {len(self.actions)} 个篮球动作")
@@ -705,6 +725,197 @@ class BehaviorRecognizer:
     def _get_sparse_shoot_distance_threshold(self) -> float:
         """稀疏轨迹下使用更宽松的投篮候选距离阈值。"""
         return max(self.rebound_distance_threshold * 1.35, self.court_height * 0.22)
+
+    def _build_possession_segments(
+        self,
+        player_tracks: List[Track],
+        ball_tracks: List[Track],
+    ) -> List[Dict]:
+        segments: List[Dict] = []
+        max_distance = max(self.dribble_distance_threshold * 1.7, self.court_width * 0.08)
+
+        for ball_track in ball_tracks:
+            for detection in ball_track.detections:
+                owner = self._find_nearest_player(
+                    player_tracks,
+                    detection.get_center(),
+                    detection.frame_index,
+                    max_distance=max_distance,
+                )
+                if owner is None:
+                    continue
+
+                confidence = self._estimate_handler_confidence(owner, detection)
+                if confidence < 0.2:
+                    continue
+
+                if (
+                    segments
+                    and segments[-1]["player_id"] == owner.track_id
+                    and detection.frame_index - segments[-1]["end_frame"] <= 6
+                ):
+                    segments[-1]["end_frame"] = detection.frame_index
+                    segments[-1]["frames"].append(detection.frame_index)
+                    segments[-1]["confidences"].append(confidence)
+                    segments[-1]["ball_sources"].append(detection.source)
+                    segments[-1]["end_position"] = detection.get_center()
+                    continue
+
+                segments.append(
+                    {
+                        "player_id": owner.track_id,
+                        "ball_track_id": ball_track.track_id,
+                        "start_frame": detection.frame_index,
+                        "end_frame": detection.frame_index,
+                        "start_position": detection.get_center(),
+                        "end_position": detection.get_center(),
+                        "frames": [detection.frame_index],
+                        "confidences": [confidence],
+                        "ball_sources": [detection.source],
+                    }
+                )
+
+        return segments
+
+    def _estimate_handler_confidence(self, player_track: Track, ball_detection: Detection) -> float:
+        player_detection = self._get_track_detection_near_frame(player_track, ball_detection.frame_index)
+        if player_detection is None:
+            return 0.0
+
+        x1, y1, x2, y2 = player_detection.bbox
+        center_x = (x1 + x2) / 2
+        upper_body_y = y1 + (y2 - y1) * 0.35
+        ball_center = ball_detection.get_center()
+        center_distance = np.linalg.norm(np.array(ball_center) - np.array((center_x, upper_body_y)))
+        normalized_distance = min(1.0, center_distance / max((x2 - x1) * 0.95, 1))
+        source_bonus = 0.12 if ball_detection.source == "model" else 0.0
+        confidence = 0.55 - normalized_distance * 0.3 + source_bonus + min(ball_detection.confidence, 0.7) * 0.25
+        return max(0.0, min(round(confidence, 4), 0.95))
+
+    def _get_track_detection_near_frame(self, track: Track, frame_index: int) -> Optional[Detection]:
+        best_detection = None
+        best_gap = None
+        for detection in track.detections:
+            gap = abs(detection.frame_index - frame_index)
+            if best_gap is None or gap < best_gap:
+                best_gap = gap
+                best_detection = detection
+        return best_detection
+
+    def _build_possession_summary(self, possession_segments: List[Dict]) -> Dict:
+        if not possession_segments:
+            return {
+                "handlers": [],
+                "primary_handler": {},
+                "handler_changes": 0,
+                "supports_passing": False,
+                "supports_dribbling": False,
+                "supports_shooting": False,
+            }
+
+        handlers = []
+        duration_by_player: Dict[int, int] = {}
+        for segment in possession_segments:
+            avg_confidence = round(sum(segment["confidences"]) / max(len(segment["confidences"]), 1), 4)
+            duration = segment["end_frame"] - segment["start_frame"] + 1
+            duration_by_player[segment["player_id"]] = duration_by_player.get(segment["player_id"], 0) + duration
+            handlers.append(
+                {
+                    "player_id": segment["player_id"],
+                    "start_frame": segment["start_frame"],
+                    "end_frame": segment["end_frame"],
+                    "confidence": avg_confidence,
+                    "source": "model+rule" if len(set(segment["ball_sources"])) > 1 else segment["ball_sources"][0],
+                }
+            )
+
+        primary_player_id = max(duration_by_player, key=duration_by_player.get)
+        primary_segment = next((item for item in handlers if item["player_id"] == primary_player_id), {})
+
+        handler_changes = 0
+        previous_player = None
+        for segment in possession_segments:
+            if previous_player is not None and previous_player != segment["player_id"]:
+                handler_changes += 1
+            previous_player = segment["player_id"]
+
+        supports_dribbling = any(
+            len(segment["frames"]) >= 2 and (segment["end_frame"] - segment["start_frame"] >= 3)
+            for segment in possession_segments
+        )
+        supports_passing = handler_changes > 0
+        supports_shooting = any(
+            self._get_distance_to_nearest_hoop(segment["end_position"]) < self._get_sparse_shoot_distance_threshold()
+            for segment in possession_segments
+        )
+
+        return {
+            "handlers": handlers,
+            "primary_handler": primary_segment,
+            "handler_changes": handler_changes,
+            "supports_passing": supports_passing,
+            "supports_dribbling": supports_dribbling,
+            "supports_shooting": supports_shooting,
+        }
+
+    def _append_possession_based_actions(self, possession_segments: List[Dict]):
+        if not possession_segments:
+            return
+
+        existing_pass = any(action.action_type == 'pass' for action in self.actions)
+        existing_dribble = any(action.action_type == 'dribble' for action in self.actions)
+
+        if not existing_dribble:
+            for segment in possession_segments:
+                avg_confidence = sum(segment["confidences"]) / max(len(segment["confidences"]), 1)
+                if len(segment["frames"]) < 2 or avg_confidence < 0.24:
+                    continue
+                self.actions.append(
+                    BasketballAction(
+                        action_type='dribble',
+                        start_frame=segment["start_frame"],
+                        end_frame=segment["end_frame"],
+                        confidence=min(0.45, round(avg_confidence, 4)),
+                        participants=[segment["player_id"]],
+                        ball_track_id=segment["ball_track_id"],
+                        position=segment["start_position"],
+                    )
+                )
+
+        if not existing_pass:
+            for index in range(1, len(possession_segments)):
+                previous = possession_segments[index - 1]
+                current = possession_segments[index]
+                if previous["player_id"] == current["player_id"]:
+                    continue
+
+                avg_confidence = (
+                    sum(previous["confidences"]) / max(len(previous["confidences"]), 1)
+                    + sum(current["confidences"]) / max(len(current["confidences"]), 1)
+                ) / 2
+                if avg_confidence < 0.24:
+                    continue
+
+                travel_distance = np.sqrt(
+                    (current["start_position"][0] - previous["end_position"][0]) ** 2
+                    + (current["start_position"][1] - previous["end_position"][1]) ** 2
+                )
+                if travel_distance < self.pass_distance_threshold * 0.3:
+                    continue
+
+                self.actions.append(
+                    BasketballAction(
+                        action_type='pass',
+                        start_frame=previous["end_frame"],
+                        end_frame=current["start_frame"],
+                        confidence=min(0.42, round(avg_confidence, 4)),
+                        participants=[previous["player_id"], current["player_id"]],
+                        ball_track_id=previous["ball_track_id"],
+                        passer_id=previous["player_id"],
+                        receiver_id=current["player_id"],
+                        position=previous["end_position"],
+                    )
+                )
     
     def _calculate_speeds(self, positions: List[Tuple[float, float]], 
                          frames: List[int], fps: float) -> List[float]:
@@ -804,6 +1015,17 @@ class BehaviorRecognizer:
         """清空动作列表"""
         self.actions.clear()
 
+
+    def get_possession_summary(self) -> Dict:
+        """返回轻量持球摘要。"""
+        return self.possession_summary or {
+            "handlers": [],
+            "primary_handler": {},
+            "handler_changes": 0,
+            "supports_passing": False,
+            "supports_dribbling": False,
+            "supports_shooting": False,
+        }
 
 if __name__ == "__main__":
     # 测试代码

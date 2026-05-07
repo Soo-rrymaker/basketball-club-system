@@ -1,0 +1,23 @@
+# Candidate dependency set for a future Python virtual environment.
+# This file is intentionally kept separate from requirements.txt so the
+# existing global-environment workflow remains untouched until you decide
+# to migrate.
+
+Django==5.2.13
+djangorestframework==3.17.1
+djangorestframework-simplejwt==5.5.1
+django-cors-headers==4.9.0
+django-filter==25.2
+Pillow==12.2.0
+
+numpy==2.4.4
+opencv-python==4.13.0.92
+scipy==1.17.1
+ultralytics==8.4.35
+torch==2.11.0
+torchvision==0.26.0
+
+requests==2.33.1
+PyYAML==6.0.3
+
+pytest==9.0.3
